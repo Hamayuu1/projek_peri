@@ -255,19 +255,29 @@ def hash_kode(email: str, kode: str) -> str:
     return hmac.new(SECRET, f"{email}:{kode}".encode(), hashlib.sha256).hexdigest()
 
 
-def kirim_kode_email(email: str, kode: str) -> str:
-    """Kirim kode lewat SMTP. Tanpa SMTP, cetak di terminal (mode pengembangan)."""
+def kirim_kode_email(email: str, kode: str, reset: bool = False) -> str:
+    """Kirim kode lewat SMTP. Tanpa SMTP, cetak di terminal (mode pengembangan).
+    reset=True: kode untuk atur ulang kata sandi (bukan pendaftaran akun)."""
     if not SMTP_HOST:
-        print(f"\n[MODE PENGEMBANGAN] Kode verifikasi untuk {email}: {kode}\n", flush=True)
+        jenis = "atur ulang kata sandi" if reset else "verifikasi"
+        print(f"\n[MODE PENGEMBANGAN] Kode {jenis} untuk {email}: {kode}\n", flush=True)
         return "terminal"
     pesan = EmailMessage()
-    pesan["Subject"] = "Kode verifikasi PERI"
     pesan["From"] = SMTP_FROM
     pesan["To"] = email
-    pesan.set_content(
-        f"Kode verifikasi pendaftaran akun PERI Anda: {kode}\n"
-        "Kode berlaku 10 menit. Abaikan email ini jika Anda tidak merasa mendaftar."
-    )
+    if reset:
+        pesan["Subject"] = "Kode atur ulang kata sandi PERI"
+        pesan.set_content(
+            f"Kode untuk mengatur ulang kata sandi akun PERI Anda: {kode}\n"
+            "Kode berlaku 10 menit. Abaikan email ini jika Anda tidak memintanya; "
+            "kata sandi Anda tidak berubah."
+        )
+    else:
+        pesan["Subject"] = "Kode verifikasi PERI"
+        pesan.set_content(
+            f"Kode verifikasi pendaftaran akun PERI Anda: {kode}\n"
+            "Kode berlaku 10 menit. Abaikan email ini jika Anda tidak merasa mendaftar."
+        )
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
         smtp.starttls()
         if SMTP_USER:
@@ -450,6 +460,100 @@ def register():
     user = {"id": uid, "email": email, "role": "pendaftar"}
     masuk_sesi(user)
     return jsonify({"user": user}), 201
+
+
+# Kode atur ulang disimpan di tabel kode_verifikasi dengan kunci berawalan "reset:"
+# agar tidak bertabrakan dengan kode pendaftaran akun milik email yang sama.
+def _kunci_reset(email: str) -> str:
+    return "reset:" + email
+
+
+@app.post("/api/auth/lupa-kirim")
+def lupa_kirim():
+    """Kirim kode atur ulang kata sandi. Respons selalu sama, terdaftar atau tidak,
+    agar tidak membocorkan email mana yang punya akun."""
+    email = bersihkan_email(data_json().get("email"))
+    if not email or len(email) > 180:
+        return galat("Masukkan email yang valid.")
+
+    ip = request.remote_addr or "?"
+    if _sisa_tunggu(("lupa-ip", ip), KIRIM_MAKS_PER_IP, KIRIM_JENDELA):
+        return galat("Terlalu banyak permintaan kode. Coba lagi beberapa menit lagi.", 429)
+    tunggu = _sisa_tunggu(("lupa-email", email), 1, KODE_JEDA)
+    if tunggu:
+        return galat(f"Tunggu {tunggu} detik sebelum meminta kode lagi.", 429)
+    _catat(("lupa-ip", ip))
+    _catat(("lupa-email", email))
+
+    umum = jsonify({"pesan": "Jika email terdaftar, kode atur ulang kata sandi telah dikirim."})
+    with db().cursor() as cur:
+        cur.execute("SELECT role FROM users WHERE email=%s", (email,))
+        baris = cur.fetchone()
+        # Akun admin tidak bisa diatur ulang lewat pintu publik.
+        if not baris or baris["role"] == "admin":
+            return umum
+        kode = f"{secrets.randbelow(10 ** 6):06d}"
+        now = sekarang()
+        kunci = _kunci_reset(email)
+        cur.execute(
+            "REPLACE INTO kode_verifikasi (email, kode_hash, kadaluarsa, percobaan, dikirim_pada) "
+            "VALUES (%s,%s,%s,0,%s)",
+            (kunci, hash_kode(kunci, kode), now + KODE_BERLAKU, now),
+        )
+
+    try:
+        cara = kirim_kode_email(email, kode, reset=True)
+    except Exception as e:  # SMTP gagal
+        print(f"[GALAT EMAIL] {e!r}", file=sys.stderr, flush=True)
+        with db().cursor() as cur:
+            cur.execute("DELETE FROM kode_verifikasi WHERE email=%s", (_kunci_reset(email),))
+        return galat("Gagal mengirim email. Coba lagi nanti.", 502)
+    if cara == "terminal":
+        return jsonify({"pesan": "Mode pengembangan: kode atur ulang ditampilkan di terminal server."})
+    return umum
+
+
+@app.post("/api/auth/lupa-reset")
+def lupa_reset():
+    data = data_json()
+    email = bersihkan_email(data.get("email"))
+    kode = str(data.get("kode") or "").strip()
+    sandi = data.get("password")
+
+    if not email or len(email) > 180:
+        return galat("Masukkan email yang valid.")
+    if not kode:
+        return galat("Masukkan kode verifikasi.")
+    if not isinstance(sandi, str) or not SANDI_MIN <= len(sandi) <= SANDI_MAKS:
+        return galat(f"Kata sandi {SANDI_MIN}–{SANDI_MAKS} karakter.")
+
+    ip = request.remote_addr or "?"
+    if _sisa_tunggu(("lupa-reset-ip", ip), 20, KIRIM_JENDELA):
+        return galat("Terlalu banyak percobaan. Coba lagi beberapa menit lagi.", 429)
+    _catat(("lupa-reset-ip", ip))
+
+    kunci = _kunci_reset(email)
+    with db().cursor() as cur:
+        cur.execute("SELECT * FROM kode_verifikasi WHERE email=%s", (kunci,))
+        baris = cur.fetchone()
+        if not baris or baris["kadaluarsa"] < sekarang():
+            return galat("Kode tidak ada atau sudah kedaluwarsa. Kirim ulang kode.")
+        if baris["percobaan"] >= KODE_MAKS_SALAH:
+            cur.execute("DELETE FROM kode_verifikasi WHERE email=%s", (kunci,))
+            return galat("Terlalu banyak kode salah. Kirim ulang kode baru.", 429)
+        if not hmac.compare_digest(baris["kode_hash"], hash_kode(kunci, kode)):
+            cur.execute("UPDATE kode_verifikasi SET percobaan=percobaan+1 WHERE email=%s", (kunci,))
+            return galat("Kode salah.")
+
+        cur.execute(
+            "UPDATE users SET password_hash=%s WHERE email=%s AND role<>'admin'",
+            (generate_password_hash(sandi), email),
+        )
+        cur.execute("DELETE FROM kode_verifikasi WHERE email=%s", (kunci,))
+
+    # Buka kunci login untuk email ini (mis. setelah terkunci karena salah sandi).
+    _catatan.pop(("login-publik", ip, email), None)
+    return jsonify({"ok": True, "pesan": "Kata sandi berhasil diubah. Silakan masuk."})
 
 
 def _proses_login(khusus_admin: bool):

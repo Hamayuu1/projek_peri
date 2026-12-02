@@ -47,6 +47,10 @@ export const authApi = {
   logout: () => request("/api/auth/logout", "POST"),
   kirimKode: (email: string) =>
     request<{ pesan?: string }>("/api/auth/kirim-kode", "POST", { email }),
+  lupaKirim: (email: string) =>
+    request<{ pesan?: string }>("/api/auth/lupa-kirim", "POST", { email }),
+  lupaReset: (b: { email: string; kode: string; password: string }) =>
+    request<{ pesan?: string }>("/api/auth/lupa-reset", "POST", b),
 };
 
 export const kirimBukuTamu = (b: BukuTamuInput) =>

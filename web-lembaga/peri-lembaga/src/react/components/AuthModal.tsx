@@ -136,6 +136,15 @@ export default function AuthModal({ tampilan, onUbahTampilan, onTutup }: Props) 
   const [mengirim, setMengirim] = useState(false);
   const [kirimUlangMati, setKirimUlangMati] = useState(false);
 
+  // Lupa kata sandi: tampilan tambahan di dalam kartu masuk (bukan AuthView baru).
+  const [lupa, setLupa] = useState(false);
+  const [pEmail, setPEmail] = useState("");
+  const [pKode, setPKode] = useState("");
+  const [pSandi, setPSandi] = useState("");
+  const [pSandi2, setPSandi2] = useState("");
+  const [pPesan, setPPesan] = useState<Pesan>(KOSONG);
+  const [pKirimMati, setPKirimMati] = useState(false);
+
   // Kunci gulir halaman, tutup dengan Esc, dan fokus ke kolom pertama saat tampilan berganti.
   useEffect(() => {
     document.body.classList.add("auth-open");
@@ -150,8 +159,9 @@ export default function AuthModal({ tampilan, onUbahTampilan, onTutup }: Props) 
   }, [onTutup]);
 
   useEffect(() => {
-    wadah.current?.querySelector<HTMLInputElement>(`.auth-card[data-view="${tampilan}"] input`)?.focus();
-  }, [tampilan]);
+    const kartu = lupa && tampilan === "login" ? "lupa" : tampilan;
+    wadah.current?.querySelector<HTMLInputElement>(`.auth-card[data-view="${kartu}"] input`)?.focus();
+  }, [tampilan, lupa]);
 
   /** Setelah login atau registrasi: pop-up ditutup, pendaftar tetap di situs. */
   const selesai = (user: User): void => {
@@ -187,6 +197,42 @@ export default function AuthModal({ tampilan, onUbahTampilan, onTutup }: Props) 
     selesai(r.data.user);
   };
 
+  const bukaLupa = (): void => {
+    setPEmail(lEmail.trim());
+    setPKode("");
+    setPSandi("");
+    setPSandi2("");
+    setPPesan(KOSONG);
+    setLupa(true);
+  };
+
+  const kirimKodeLupa = async (): Promise<void> => {
+    const email = pEmail.trim();
+    if (!EMAIL_RE.test(email)) return setPPesan({ teks: "Masukkan email yang valid.", ok: false });
+    setPKirimMati(true);
+    const r = await authApi.lupaKirim(email);
+    setPPesan({ teks: r.ok ? (r.data.pesan ?? "Kode dikirim ke email Anda.") : r.error, ok: r.ok });
+    setTimeout(() => setPKirimMati(false), r.ok ? 60000 : 2000);
+  };
+
+  const aturUlang = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    const email = pEmail.trim();
+    if (!EMAIL_RE.test(email)) return setPPesan({ teks: "Masukkan email yang valid.", ok: false });
+    if (!pKode.trim()) return setPPesan({ teks: "Masukkan kode verifikasi.", ok: false });
+    if (pSandi.length < 8 || pSandi.length > 30) return setPPesan({ teks: "Kata sandi 8–30 karakter.", ok: false });
+    if (pSandi !== pSandi2) return setPPesan({ teks: "Kata sandi tidak sama.", ok: false });
+    setMengirim(true);
+    const r = await authApi.lupaReset({ email, kode: pKode.trim(), password: pSandi });
+    setMengirim(false);
+    if (!r.ok) return setPPesan({ teks: r.error, ok: false });
+    // Kembali ke formulir masuk dengan email terisi dan pesan berhasil.
+    setLEmail(email);
+    setLSandi("");
+    setLPesan({ teks: r.data.pesan ?? "Kata sandi berhasil diubah. Silakan masuk.", ok: true });
+    setLupa(false);
+  };
+
   const kirimUlang = async (): Promise<void> => {
     const email = rEmail.trim();
     if (!EMAIL_RE.test(email)) return setRPesan({ teks: "Masukkan email yang valid.", ok: false });
@@ -205,7 +251,7 @@ export default function AuthModal({ tampilan, onUbahTampilan, onTutup }: Props) 
       }}
     >
       {/* Masuk */}
-      <div className="auth-card auth-card-login" data-view="login" hidden={tampilan !== "login"} role="dialog" aria-modal="true" aria-labelledby="auth-title-login">
+      <div className="auth-card auth-card-login" data-view="login" hidden={tampilan !== "login" || lupa} role="dialog" aria-modal="true" aria-labelledby="auth-title-login">
         <div className="auth-body">
           <Kepala logoGagal={logoGagal} onGagal={() => setLogoGagal(true)} onTutup={onTutup} />
           <div className="auth-intro">
@@ -216,7 +262,7 @@ export default function AuthModal({ tampilan, onUbahTampilan, onTutup }: Props) 
             <KolomAuth id="auth-l-email" label="Email" type="email" placeholder="nama@email.com" autoComplete="email" nilai={lEmail} onUbah={(v) => { setLEmail(v); setLPesan(KOSONG); }} />
             <KolomAuth id="auth-l-pass" label="Kata sandi" type="password" placeholder="Masukkan kata sandi" autoComplete="current-password" nilai={lSandi} onUbah={(v) => { setLSandi(v); setLPesan(KOSONG); }} />
             <div className="auth-aside">
-              <button type="button" className="auth-link" data-nolink="">Lupa kata sandi?</button>
+              <button type="button" className="auth-link" onClick={bukaLupa}>Lupa kata sandi?</button>
             </div>
             <p className={"auth-msg" + (lPesan.ok ? " ok" : "")} role="alert">{lPesan.teks}</p>
             <button type="submit" className="btn btn--primary btn--lg auth-submit" disabled={mengirim}>Masuk</button>
@@ -228,6 +274,29 @@ export default function AuthModal({ tampilan, onUbahTampilan, onTutup }: Props) 
           <p className="auth-switch">
             Belum punya akun?{" "}
             <button type="button" className="auth-link" onClick={() => onUbahTampilan("register")}>Daftar sekarang</button>
+          </p>
+        </div>
+      </div>
+
+      {/* Lupa kata sandi */}
+      <div className="auth-card auth-card-login" data-view="lupa" hidden={tampilan !== "login" || !lupa} role="dialog" aria-modal="true" aria-labelledby="auth-title-lupa">
+        <div className="auth-body">
+          <Kepala logoGagal={logoGagal} onGagal={() => setLogoGagal(true)} onTutup={onTutup} />
+          <div className="auth-intro">
+            <h2 className="auth-title" id="auth-title-lupa">Atur ulang kata sandi</h2>
+            <p>Kode akan dikirim ke email akun Anda.</p>
+          </div>
+          <form className="auth-form" noValidate data-form="lupa" onSubmit={aturUlang}>
+            <KolomAuth id="auth-p-email" label="Email" type="email" placeholder="nama@email.com" autoComplete="email" nilai={pEmail} onUbah={(v) => { setPEmail(v); setPPesan(KOSONG); }} />
+            <KolomAuth id="auth-p-code" label="Kode verifikasi" type="text" placeholder="Masukkan kode" nilai={pKode} onUbah={(v) => { setPKode(v); setPPesan(KOSONG); }} kirimKode={{ onKlik: () => void kirimKodeLupa(), mati: pKirimMati }} />
+            <KolomAuth id="auth-p-pass" label="Kata sandi baru" type="password" placeholder="8–30 karakter" autoComplete="new-password" nilai={pSandi} onUbah={(v) => { setPSandi(v); setPPesan(KOSONG); }} />
+            <KolomAuth id="auth-p-pass2" label="Ulangi kata sandi baru" type="password" placeholder="Ketik ulang kata sandi" autoComplete="new-password" nilai={pSandi2} onUbah={(v) => { setPSandi2(v); setPPesan(KOSONG); }} />
+            <p className={"auth-msg" + (pPesan.ok ? " ok" : "")} role="alert">{pPesan.teks}</p>
+            <button type="submit" className="btn btn--primary btn--lg auth-submit" disabled={mengirim}>Ubah kata sandi</button>
+          </form>
+          <p className="auth-switch">
+            Ingat kata sandi?{" "}
+            <button type="button" className="auth-link" onClick={() => setLupa(false)}>Kembali masuk</button>
           </p>
         </div>
       </div>
