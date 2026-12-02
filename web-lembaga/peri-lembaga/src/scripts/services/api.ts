@@ -58,3 +58,7 @@ export const kirimPendaftaranProgram = (b: PendaftaranProgramInput) =>
     "POST",
     b,
   );
+
+/** Pendaftaran program milik akun yang sedang masuk (null bila belum mendaftar). */
+export const programSaya = () =>
+  request<{ data?: RingkasanPendaftaran | null }>("/api/pendaftaran-program/saya");

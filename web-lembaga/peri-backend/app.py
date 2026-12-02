@@ -615,25 +615,22 @@ def daftar_program():
         if ada:
             return jsonify({"error": "Anda sudah terdaftar pada program ini.",
                             "kode": "sudah_terdaftar", "data": ada}), 409
-        # Satu peserta satu program: tolak bila masih punya pendaftaran pada program lain
-        # yang masih ada (menunggu maupun diterima). Program yang sudah dihapus tidak dihitung.
+        # Satu peserta satu program: tolak bila sudah punya pendaftaran pada program lain
+        # (menunggu maupun diterima). Tidak memakai program_id karena program katalog
+        # yang belum ditambahkan admin LMS memiliki program_id NULL.
         cur.execute(
-            "SELECT pp.program FROM pendaftaran_program pp "
-            "JOIN program p ON p.id = pp.program_id "
-            "WHERE pp.user_id=%s ORDER BY pp.id LIMIT 1",
+            "SELECT program FROM pendaftaran_program WHERE user_id=%s ORDER BY id LIMIT 1",
             (user["id"],),
         )
         lain = cur.fetchone()
         if lain:
             return jsonify({
                 "error": f'Anda sudah terdaftar pada program "{lain["program"]}". '
-                        "Satu peserta hanya dapat mengikuti satu program.",
+                         "Satu peserta hanya dapat mengikuti satu program.",
                 "kode": "program_lain"}), 409
         # Email yang sudah dipakai mendaftar oleh akun lain juga ditolak (nama boleh beda).
         cur.execute(
-            "SELECT pp.id FROM pendaftaran_program pp "
-            "JOIN program p ON p.id = pp.program_id "
-            "WHERE pp.email=%s AND pp.user_id<>%s LIMIT 1",
+            "SELECT id FROM pendaftaran_program WHERE email=%s AND user_id<>%s LIMIT 1",
             (email, user["id"]),
         )
         if cur.fetchone():
@@ -654,6 +651,23 @@ def daftar_program():
                             "kode": "sudah_terdaftar",
                             "data": {"nama": nama, "email": email, "wa": wa, "program": program}}), 409
     return jsonify({"ok": True, "data": {"nama": nama, "email": email, "wa": wa, "program": program}}), 201
+
+
+@app.get("/api/pendaftaran-program/saya")
+def pendaftaran_program_saya():
+    """Pendaftaran milik akun yang sedang masuk (null bila belum ada). Dipakai pop-up
+    'Daftar Program' untuk langsung menolak peserta yang sudah terdaftar tanpa mengisi form."""
+    user = user_saat_ini()
+    if not user:
+        return galat("Silakan masuk terlebih dahulu.", 401)
+    with db().cursor() as cur:
+        cur.execute(
+            "SELECT nama, email, wa, program FROM pendaftaran_program "
+            "WHERE user_id=%s ORDER BY id LIMIT 1",
+            (user["id"],),
+        )
+        ada = cur.fetchone()
+    return jsonify({"ok": True, "data": ada})
 
 
 @app.get("/api/pendaftaran-program")
