@@ -1,10 +1,14 @@
 (() => {
   "use strict";
 
+  if (typeof window.cssVar !== "function") {
+    window.cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+  const cssVar = window.cssVar;
   const MODEL_COLORS = {
-    MultinomialNB: "#a64d6a",
-    SVC: "#167c70",
-    Ensemble: "#d7953f",
+    MultinomialNB: cssVar("--plum"),
+    SVC: cssVar("--gold-button"),
+    Ensemble: cssVar("--plum-dark"),
   };
   const MODEL_LABELS = {
     MultinomialNB: "Naive Bayes",
@@ -12,9 +16,9 @@
     Ensemble: "Ensemble",
   };
   const LABEL_COLORS = {
-    positif: "#167c70",
-    netral: "#d7953f",
-    negatif: "#b4454f",
+    positif: cssVar("--teal"),
+    netral: cssVar("--amber"),
+    negatif: cssVar("--negative"),
   };
   const charts = new WeakMap();
 
@@ -76,7 +80,7 @@
     }
     const distributionMarkup = labels.map((label) => `
       <span class="class-chip">
-        <i class="legend-dot" style="background:${LABEL_COLORS[String(label).toLowerCase()] || "#897c83"}"></i>
+        <i class="legend-dot" style="background:${LABEL_COLORS[String(label).toLowerCase()] || cssVar("--muted")}"></i>
         <span>${escapeHtml(label)}</span><strong>${number(distribution[label], 0)}</strong>
       </span>`).join("");
     const splitCount = Number(metrics.n_splits || 0);
@@ -97,7 +101,7 @@
       const isBest = name === best;
       const accuracy = model.accuracy || {};
       return `<tr class="${isBest ? "best-model" : ""}">
-        <th scope="row"><span class="model-name"><i class="model-dot" style="background:${MODEL_COLORS[name] || "#8b7f86"}"></i>${escapeHtml(MODEL_LABELS[name] || name)}</span>${isBest ? '<span class="best-badge">Terbaik</span>' : ""}</th>
+        <th scope="row"><span class="model-name"><i class="model-dot" style="background:${MODEL_COLORS[name] || cssVar("--muted")}"></i>${escapeHtml(MODEL_LABELS[name] || name)}</span>${isBest ? '<span class="best-badge">Terbaik</span>' : ""}</th>
         <td>${percent(accuracy.mean)} <span class="metric-uncertainty">± ${percent(accuracy.std)}</span></td>
         <td>${percent(metricValue(model, "precision"))}</td>
         <td>${percent(metricValue(model, "recall"))}</td>
@@ -121,8 +125,7 @@
         const value = Number(safeMatrix[rowIndex]?.[columnIndex] || 0);
         const heat = Math.round((value / max) * 100);
         const opacity = (heat / 100 * 0.5).toFixed(2);
-        const textColor = heat > 58 ? "#fff" : "#554751";
-        return `<td><span class="heat-cell" style="background-color:rgba(166,77,106,${opacity});color:${textColor}" title="Aktual: ${escapeHtml(actual)} · Prediksi: ${escapeHtml(predicted)} · ${value} data">${number(value, 0)}</span></td>`;
+        return `<td><span class="heat-cell" style="background-color:color-mix(in srgb, ${cssVar("--plum")} ${Number(opacity) * 100}%, transparent);color:${cssVar("--ink")}" title="Aktual: ${escapeHtml(actual)} · Prediksi: ${escapeHtml(predicted)} · ${value} data">${number(value, 0)}</span></td>`;
       }).join("");
       return `<tr><th scope="row">${escapeHtml(actual)}</th>${cells}</tr>`;
     }).join("");
@@ -170,7 +173,7 @@
         datasets: names.map((name) => ({
           label: MODEL_LABELS[name] || name,
           data: keys.map((key) => metricValue(models[name], key) * 100),
-          backgroundColor: MODEL_COLORS[name] || "#897c83",
+          backgroundColor: MODEL_COLORS[name] || cssVar("--muted"),
           borderRadius: 5,
           maxBarThickness: 26,
         })),
@@ -179,11 +182,11 @@
         responsive: true,
         maintainAspectRatio: false,
         scales: {
-          x: { grid: { display: false }, ticks: { color: "#766b72", font: { family: "Plus Jakarta Sans", size: 10 } } },
-          y: { min: 0, max: 100, ticks: { stepSize: 20, color: "#92868d", callback: (value) => `${value}%`, font: { family: "Plus Jakarta Sans", size: 9 } }, grid: { color: "#f1eaed" } },
+          x: { grid: { display: false }, ticks: { color: cssVar("--muted"), font: { family: "Roboto", size: 12 } } },
+          y: { min: 0, max: 100, ticks: { stepSize: 20, color: cssVar("--muted"), callback: (value) => `${value}%`, font: { family: "Roboto", size: 12 } }, grid: { color: cssVar("--line") } },
         },
         plugins: {
-          legend: { position: "bottom", labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, padding: 18, color: "#665a62", font: { family: "Plus Jakarta Sans", size: 10 } } },
+          legend: { position: "bottom", labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, padding: 18, color: cssVar("--muted"), font: { family: "Roboto", size: 12 } } },
           tooltip: { callbacks: { label: (context) => `${context.dataset.label}: ${number(context.raw, 1)}%` } },
         },
       },

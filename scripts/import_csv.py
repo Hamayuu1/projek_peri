@@ -16,6 +16,7 @@ from backend.config import (
     LABELS,
 )
 from backend.database import Program, RatingAspek, SessionLocal, Ulasan, init_db
+from backend.normalization import normalize_keywords
 from ml.explain import load_models
 from ml.preprocessing import preprocess_text
 from ml.train import predict_all
@@ -29,7 +30,7 @@ SYSTEM_FIELDS = {
     "nama_peserta",
     "tanggal",
     *ASPECTS,
-    "aspek_terkait",
+    "kata_kunci",
 }
 
 
@@ -42,7 +43,7 @@ def load_column_mapping(mapping_path: Path = COLUMN_MAPPING_PATH) -> dict[str, s
     if not isinstance(mapping, dict) or any(
         not isinstance(source, str)
         or not isinstance(target, str)
-        or target not in SYSTEM_FIELDS
+        or (target not in SYSTEM_FIELDS and target != "aspek_terkait")
         for source, target in mapping.items()
     ):
         raise ValueError(
@@ -50,6 +51,8 @@ def load_column_mapping(mapping_path: Path = COLUMN_MAPPING_PATH) -> dict[str, s
         )
     normalized_mapping: dict[str, str] = {}
     for source, target in mapping.items():
+        if target == "aspek_terkait":
+            continue
         normalized_source = normalize_column_name(source)
         if normalized_source in normalized_mapping:
             raise ValueError(
@@ -171,20 +174,10 @@ def _prepare_row(row: pd.Series) -> dict[str, Any]:
             )
         ratings = parsed_ratings
 
-    aspect_value = row.get("aspek_terkait")
-    aspect = (
-        "tidak_diketahui"
-        if _is_empty(aspect_value)
-        else str(aspect_value).strip().casefold()
-    )
-    if aspect != "tidak_diketahui" and aspect not in ASPECTS:
-        raise ValueError(
-            f"aspek_terkait harus salah satu dari: {', '.join(ASPECTS)}."
-        )
-
     date_value = row.get("tanggal")
     tanggal = datetime.now() if _is_empty(date_value) else _parse_date(date_value)
     name_value = row.get("nama_peserta")
+    keywords_value = row.get("kata_kunci")
     return {
         "komentar": str(comment).strip(),
         "label": label,
@@ -195,7 +188,11 @@ def _prepare_row(row: pd.Series) -> dict[str, Any]:
             else str(name_value).strip()
         ),
         "tanggal": tanggal,
-        "aspek_terkait": aspect,
+        "kata_kunci": (
+            []
+            if _is_empty(keywords_value)
+            else normalize_keywords(str(keywords_value))
+        ),
         "rating": ratings,
     }
 
@@ -244,7 +241,11 @@ def import_dataframe(
                 komentar_raw=values["komentar"],
                 komentar_bersih=processed,
                 prediksi_sentimen=pred_ensemble,
-                aspek_terkait=values["aspek_terkait"],
+                kata_kunci=(
+                    json.dumps(values["kata_kunci"], ensure_ascii=False)
+                    if values["kata_kunci"]
+                    else None
+                ),
                 tanggal=values["tanggal"],
                 pred_nb=pred_nb,
                 pred_svm=pred_svm,

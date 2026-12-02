@@ -14,6 +14,7 @@ from backend.config import (
     RANDOM_STATE,
 )
 from backend.database import Program, RatingAspek, SessionLocal, Ulasan, init_db
+from backend.normalization import normalize_keywords
 from ml.explain import load_models
 from ml.preprocessing import preprocess_text
 from ml.train import predict_all
@@ -122,15 +123,6 @@ def _prepare_review_values(
         else:
             ratings[aspect] = _parse_rating(raw_rating, aspect)
 
-    aspect_value = row.get("aspek_terkait")
-    aspect = (
-        generator.choice(ASPECTS)
-        if _is_empty(aspect_value)
-        else str(aspect_value).strip().casefold()
-    )
-    if aspect not in ASPECTS:
-        raise ValueError(f"aspek_terkait '{aspect}' tidak dikenal.")
-
     date_value = row.get("tanggal")
     tanggal = (
         datetime.now() - timedelta(days=generator.randint(0, 150))
@@ -138,6 +130,7 @@ def _prepare_review_values(
         else _parse_date(date_value)
     )
     name_value = row.get("nama_peserta")
+    keywords_value = row.get("kata_kunci")
     return {
         "komentar": str(comment_value).strip(),
         "label": label,
@@ -148,7 +141,11 @@ def _prepare_review_values(
             else str(name_value).strip()
         ),
         "tanggal": tanggal,
-        "aspek_terkait": aspect,
+        "kata_kunci": (
+            []
+            if _is_empty(keywords_value)
+            else normalize_keywords(str(keywords_value))
+        ),
         "rating": ratings,
     }
 
@@ -237,7 +234,11 @@ def seed_demo_data(replace_existing: bool = False) -> int:
                 komentar_raw=values["komentar"],
                 komentar_bersih=processed,
                 prediksi_sentimen=pred_ensemble,
-                aspek_terkait=values["aspek_terkait"],
+                kata_kunci=(
+                    json.dumps(values["kata_kunci"], ensure_ascii=False)
+                    if values["kata_kunci"]
+                    else None
+                ),
                 tanggal=values["tanggal"],
                 pred_nb=pred_nb,
                 pred_svm=pred_svm,

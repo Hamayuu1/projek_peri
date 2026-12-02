@@ -7,6 +7,7 @@ membandingkan prediksi sentimen dari Naive Bayes, SVM, dan Ensemble.
 ## Tujuan
 
 - Mengumpulkan masukan peserta melalui ulasan dan rating enam aspek layanan.
+- Menampilkan Skor Layanan yang dapat dijelaskan dan tema kata kunci peserta.
 - Membantu pengelola membaca distribusi sentimen dan perubahan pengalaman
   peserta dari waktu ke waktu.
 - Menjelaskan tahapan preprocessing dan hasil model secara transparan.
@@ -19,8 +20,9 @@ manusia. Data contoh ditandai sebagai demo dan dapat dihapus melalui area admin.
 
 ```text
 backend/
-  config.py           Konfigurasi path, aspek, dan environment variable
-  database.py         Model SQLAlchemy dan inisialisasi SQLite
+  config.py           Konfigurasi path, aspek, bobot rating, dan environment variable
+  database.py         Model SQLAlchemy, migrasi ringan, dan inisialisasi SQLite
+  normalization.py    Normalisasi kata kunci untuk input dan impor
   main.py             API FastAPI dan penyajian frontend
 data/
   column_mapping.json Pemetaan nama kolom CSV ke field aplikasi
@@ -30,9 +32,12 @@ data/
 dataset/
   data_ulasan.csv     Dataset lokal yang dipakai untuk pelatihan
 frontend/
-  index.html          Dashboard evaluasi
-  admin.html          Halaman pengelolaan admin
-  *.js, styles.css    Perilaku dan gaya frontend tanpa build tool
+  index.html          Beranda dan formulir evaluasi publik
+  admin.html          Dashboard dan laboratorium admin
+  user.js             Perilaku halaman peserta dan API publik
+  admin-*.js          Autentikasi, dashboard, dan laboratorium admin
+  metrics-ui.js       Komponen evaluasi model untuk admin
+  styles.css          Gaya frontend tanpa build tool
 ml/
   preprocessing.py    Tahapan pemrosesan teks bahasa Indonesia
   train.py            Pelatihan, validasi, dan pembuatan artifact model
@@ -81,10 +86,27 @@ $env:PERI_ADMIN_TOKEN = "ganti-dengan-token-admin-yang-kuat"
 uvicorn backend.main:app --reload
 ```
 
-Buka `http://127.0.0.1:8000/` untuk dashboard dan
+Buka `http://127.0.0.1:8000/` untuk halaman peserta dan
 `http://127.0.0.1:8000/admin.html` untuk area admin. Jangan membagikan token
-admin atau menyimpannya ke source control. Endpoint admin tidak aktif jika
-`PERI_ADMIN_TOKEN` belum diatur.
+admin atau menyimpannya ke source control.
+
+Endpoint publik tanpa token dibatasi ke `GET /api/config`, `GET /api/program`,
+`POST /api/ulasan`, `GET /api/public/ringkasan`, dan `GET /api/admin/status`.
+Ringkasan publik hanya mengandung nama program dan agregat rating; tidak
+menyertakan identitas peserta atau komentar. Endpoint lain, termasuk dashboard,
+detail ulasan, analisis, dan semua tindakan admin, memerlukan
+`X-Admin-Token: <PERI_ADMIN_TOKEN>`.
+
+Masukan admin dapat ditelusuri melalui `GET /api/admin/masukan` dengan filter
+program, sentimen Ensemble, status, dan pagination. Perubahan status atau catatan
+disimpan melalui `PATCH /api/admin/masukan/{id}`. Saat aplikasi dimulai,
+migrasi ringan menambahkan kolom tindak lanjut ke database lama; masukan yang
+belum memiliki status mendapat status `baru`.
+
+Jika `PERI_ADMIN_TOKEN` tidak diatur, akses admin hanya tersedia dari
+`127.0.0.1` atau `::1` saat `PERI_DEMO_MODE=true`. Di luar kondisi itu endpoint
+admin ditolak. Halaman admin mendeteksi kebutuhan token dan, jika diperlukan,
+menyimpannya hanya pada `sessionStorage` tab browser saat ini.
 
 Mode demo aktif secara default. Untuk mematikannya, atur environment variable
 sebelum menjalankan server:
@@ -110,6 +132,14 @@ Nilai `PERI_DEMO_MODE` yang diterima adalah `true` atau `false` (juga `1/0`,
    Akurasi mean dan standar deviasi, precision, recall, F1, macro F1, serta
    confusion matrix tersedia pada tab **Metode & Evaluasi**.
 
+Metode klasifikasi tetap menggunakan Naive Bayes, SVM, dan Ensemble soft
+voting. **Skor Layanan** dihitung terpisah dari sentimen: rating enam aspek
+dalam satu ulasan dirata-ratakan dengan bobot dari `ASPECT_WEIGHTS` (bobot awal
+sama), lalu skor program adalah rata-rata skor ulasan yang memiliki rating.
+Rentang kategori adalah 4,5–5 **Sangat baik**, 3,5–4,49 **Baik**,
+2,5–3,49 **Cukup**, 1,5–2,49 **Kurang**, dan di bawah 1,5 **Sangat kurang**.
+Skor dengan kurang dari 10 responden ditandai sebagai data sedikit.
+
 Dataset harus memiliki setidaknya dua contoh pada setiap kelas agar validasi
 Stratified K-Fold dapat dijalankan. Untuk menghasilkan artifact, gunakan:
 
@@ -127,13 +157,17 @@ Lakukan langkah berikut saat beralih ke dataset produksi:
 1. **Siapkan CSV berlabel.** Setiap baris setidaknya harus memiliki komentar,
    nama program, dan label (`positif`, `netral`, atau `negatif`). Rating enam
    aspek bersifat opsional; jika satu rating disertakan, semua rating aspek
-   harus diisi dengan bilangan bulat 1–5.
+   harus diisi dengan bilangan bulat 1–5. Kolom `Kata Kunci` juga opsional;
+   kata dapat dipisahkan dengan koma atau titik koma. Kata kunci dinormalisasi
+   menjadi huruf kecil, duplikat dibuang, dan paling banyak tiga disimpan.
+   Kata kunci hanya untuk ringkasan tema dan tidak menjadi masukan model.
+   Kolom aspek komentar lama seperti `Aspek Utama` diabaikan.
 2. **Atur `data/column_mapping.json` sebelum mengimpor.** Setiap pasangan
    menggunakan format `"nama kolom di CSV": "field aplikasi"`. Field yang
    didukung meliputi `komentar`, `label`, `program`, `nama_peserta`, `tanggal`,
-   `aspek_terkait`, dan enam aspek rating: `fasilitas`, `pengajar`, `materi`,
-   `pelaksanaan`, `pelayanan`, `manfaat`. Contoh untuk CSV dengan judul kolom
-   berbeda:
+   enam aspek rating (`fasilitas`, `pengajar`, `materi`, `pelaksanaan`,
+   `pelayanan`, `manfaat`), serta `kata_kunci`. Contoh untuk CSV dengan judul
+   kolom berbeda:
 
    ```json
    {
@@ -148,7 +182,7 @@ Lakukan langkah berikut saat beralih ke dataset produksi:
      "rating_pelaksanaan": "pelaksanaan",
      "rating_pelayanan": "pelayanan",
      "rating_manfaat": "manfaat",
-     "aspek_terkait": "aspek_terkait"
+     "Kata Kunci": "kata_kunci"
    }
    ```
 
@@ -180,6 +214,10 @@ Lakukan langkah berikut saat beralih ke dataset produksi:
    lagi muncul. Pengaturan ini mengubah penandaan ulasan baru; tidak menghapus
    ulasan demo yang sudah tersimpan. Periksa kembali bahwa data contoh telah
    dihapus sebelum mengumpulkan ulasan produksi.
+
+Saat aplikasi dimulai, `init_db()` menambahkan kolom kata kunci bila belum ada.
+Database lama yang masih memiliki kolom `aspek_terkait` dibangun ulang agar
+kolom tersebut dihapus sambil mempertahankan data ulasan yang lain.
 
 ## Menjalankan tes
 

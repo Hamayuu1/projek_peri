@@ -29,6 +29,16 @@ ASPECTS: tuple[str, ...] = (
     "pelayanan",
     "manfaat",
 )
+ASPECT_WEIGHTS: dict[str, float] = {
+    aspect: 1.0 for aspect in ASPECTS
+}
+RATING_CATEGORIES: dict[float, str] = {
+    4.5: "Sangat baik",
+    3.5: "Baik",
+    2.5: "Cukup",
+    1.5: "Kurang",
+    0.0: "Sangat kurang",
+}
 LABELS: tuple[str, ...] = ("positif", "netral", "negatif")
 N_SPLITS = 5
 RANDOM_STATE = 42

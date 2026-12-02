@@ -2,6 +2,7 @@ import json
 import secrets
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, AsyncGenerator, Generator, Literal
@@ -21,20 +22,24 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session, selectinload
 
 from backend.config import (
     ASPECTS,
+    ASPECT_WEIGHTS,
     ADMIN_TOKEN,
     DEMO_MODE,
     FRONTEND_DIR,
     LABELS,
     METRICS_PATH,
     MODEL_PATHS,
+    RATING_CATEGORIES,
     TOP_WORDS_PATH,
 )
 from backend.database import Program, RatingAspek, SessionLocal, Ulasan, init_db
+from backend.normalization import normalize_keywords
 from ml.explain import explain_text, load_models, reload_models
 from ml.preprocessing import preprocess_steps, preprocess_text
 from ml.train import predict_all, train_pipeline
@@ -42,6 +47,8 @@ from scripts.import_csv import import_dataframe, parse_csv_bytes
 
 
 ModelPilihan = Literal["ensemble", "nb", "svm"]
+StatusTindakLanjut = Literal["baru", "ditinjau", "ditindaklanjuti", "selesai"]
+STATUS_TINDAK_LANJUT = ("baru", "ditinjau", "ditindaklanjuti", "selesai")
 MODEL_NAMES: dict[ModelPilihan, str] = {
     "ensemble": "Ensemble",
     "nb": "MultinomialNB",
@@ -84,9 +91,9 @@ app.add_middleware(
 
 class InputUlasan(BaseModel):
     program_id: int = Field(gt=0)
-    nama_peserta: str = Field(min_length=1, max_length=150)
+    nama_peserta: str | None = Field(default=None, max_length=150)
     komentar: str = Field(min_length=1, max_length=10000)
-    aspek_terkait: str = Field(min_length=1, max_length=100)
+    kata_kunci: list[str] = Field(default_factory=list)
     fasilitas: int = Field(ge=1, le=5)
     pengajar: int = Field(ge=1, le=5)
     materi: int = Field(ge=1, le=5)
@@ -94,16 +101,36 @@ class InputUlasan(BaseModel):
     pelayanan: int = Field(ge=1, le=5)
     manfaat: int = Field(ge=1, le=5)
 
-    @field_validator("aspek_terkait")
+    @field_validator("kata_kunci", mode="before")
     @classmethod
-    def validate_aspek_terkait(cls, value: str) -> str:
-        if value not in ASPECTS:
-            raise ValueError("Aspek komentar harus sesuai dengan daftar aspek.")
-        return value
+    def validate_kata_kunci(cls, value: object) -> list[str]:
+        return normalize_keywords(value)
+
+    @field_validator("nama_peserta")
+    @classmethod
+    def normalize_optional_name(cls, value: str | None) -> str | None:
+        normalized = value.strip() if value is not None else None
+        return normalized or None
 
 
 class InputAnalisis(BaseModel):
     komentar: str = Field(min_length=1, max_length=10000)
+
+
+class InputPembaruanMasukan(BaseModel):
+    status_tindak_lanjut: StatusTindakLanjut | None = None
+    catatan_admin: str | None = Field(default=None, max_length=10000)
+
+    @model_validator(mode="after")
+    def validate_changes(self) -> "InputPembaruanMasukan":
+        if not self.model_fields_set:
+            raise ValueError("Setidaknya satu perubahan harus dikirim.")
+        if (
+            "status_tindak_lanjut" in self.model_fields_set
+            and self.status_tindak_lanjut is None
+        ):
+            raise ValueError("Status tindak lanjut tidak boleh kosong.")
+        return self
 
 
 class ConfigResponse(BaseModel):
@@ -118,6 +145,14 @@ class ProgramResponse(BaseModel):
     deskripsi: str
 
 
+class PublicProgramSummaryResponse(BaseModel):
+    nama: str
+    rating_overall: float | None
+    kategori_rating: str | None
+    jumlah_responden: int
+    data_sedikit: bool
+
+
 class PrediksiModelResponse(BaseModel):
     prediksi: str
     probabilitas: dict[str, float]
@@ -125,17 +160,11 @@ class PrediksiModelResponse(BaseModel):
 
 class UlasanDibuatResponse(BaseModel):
     id: int
-    program_id: int
-    prediksi_sentimen: str
-    pred_nb: str
-    pred_svm: str
-    pred_ensemble: str
-    proba_nb: dict[str, float]
-    proba_svm: dict[str, float]
-    proba_ensemble: dict[str, float]
-    komentar_bersih: str
-    tanggal: datetime
     message: str
+
+
+class AdminStatusResponse(BaseModel):
+    token_required: bool
 
 
 class AkurasiResponse(BaseModel):
@@ -186,7 +215,10 @@ class ProgramRingkasanResponse(BaseModel):
     nama: str
     total_ulasan: int
     distribusi_sentimen: dict[str, DistribusiSentimenResponse]
-    rata_rata_rating: float | None
+    rating_overall: float | None
+    kategori_rating: str | None
+    jumlah_responden: int
+    data_sedikit: bool
     rata_rata_aspek: dict[str, float | None]
 
 
@@ -194,8 +226,12 @@ class OverviewResponse(BaseModel):
     model: ModelPilihan
     total_ulasan: int
     distribusi_sentimen: dict[str, DistribusiSentimenResponse]
-    rata_rata_rating: float | None
+    rating_overall: float | None
+    kategori_rating: str | None
+    jumlah_responden: int
+    data_sedikit: bool
     rata_rata_aspek: dict[str, float | None]
+    jumlah_perlu_ditinjau: int
     program: list[ProgramRingkasanResponse]
 
 
@@ -211,7 +247,7 @@ class UlasanDetailResponse(BaseModel):
     komentar: str
     komentar_bersih: str
     tanggal: datetime
-    aspek_terkait: str
+    kata_kunci: list[str]
     prediksi_sentimen: str
     pred_nb: str
     pred_svm: str
@@ -236,19 +272,49 @@ class ProgramDetailResponse(BaseModel):
     model: ModelPilihan
     total_ulasan: int
     distribusi_sentimen: dict[str, DistribusiSentimenResponse]
-    rata_rata_rating: float | None
+    rating_overall: float | None
+    kategori_rating: str | None
+    jumlah_responden: int
+    data_sedikit: bool
     rata_rata_aspek: dict[str, float | None]
-    persen_positif_per_aspek: dict[str, float | None]
-    persen_negatif_per_aspek: dict[str, float | None]
+    kata_kunci_populer: list["KataKunciPopulerResponse"]
     tren_bulanan: list[TrenBulananResponse]
     limit: int
     offset: int
     ulasan: list[UlasanDetailResponse]
 
 
+class AdminMasukanResponse(BaseModel):
+    id: int
+    program_id: int
+    program_nama: str
+    tanggal: datetime
+    komentar: str
+    kata_kunci: list[str]
+    sentimen: str
+    status_tindak_lanjut: StatusTindakLanjut
+    catatan_admin: str | None
+    diperbarui_pada: datetime | None
+
+
+class AdminMasukanListResponse(BaseModel):
+    ulasan: list[AdminMasukanResponse]
+    jumlah_per_status: dict[str, int]
+    jumlah_perlu_ditinjau: int
+    total: int
+    limit: int
+    offset: int
+
+
 class KataKontribusiResponse(BaseModel):
     kata: str
     kontribusi: float
+
+
+class KataKunciPopulerResponse(BaseModel):
+    kata: str
+    jumlah: int
+    sentimen_dominan: str
 
 
 class PenjelasanResponse(BaseModel):
@@ -302,22 +368,49 @@ def get_db() -> Generator[Session, None, None]:
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-def verify_admin_token(
+def _is_local_request(request: Request) -> bool:
+    return bool(
+        request.client
+        and request.client.host in {"127.0.0.1", "::1"}
+    )
+
+
+def verify_admin_access(
+    request: Request,
     token: Annotated[str | None, Header(alias="X-Admin-Token")] = None,
 ) -> None:
-    if not ADMIN_TOKEN:
+    if ADMIN_TOKEN:
+        if token is None or not secrets.compare_digest(token, ADMIN_TOKEN):
+            raise HTTPException(
+                status_code=401,
+                detail="Token admin tidak valid.",
+            )
+        return
+    if DEMO_MODE and _is_local_request(request):
+        return
+    if not DEMO_MODE:
         raise HTTPException(
             status_code=503,
             detail="Endpoint admin belum diaktifkan. Atur PERI_ADMIN_TOKEN.",
         )
-    if token is None or not secrets.compare_digest(token, ADMIN_TOKEN):
-        raise HTTPException(
-            status_code=401,
-            detail="Token admin tidak valid.",
-        )
+    raise HTTPException(
+        status_code=403,
+        detail="Akses admin mode demo hanya tersedia dari localhost.",
+    )
 
 
-AdminAccess = Annotated[None, Depends(verify_admin_token)]
+def _token_required(request: Request) -> bool:
+    return bool(ADMIN_TOKEN) or not (
+        DEMO_MODE and _is_local_request(request)
+    )
+
+
+AdminAccess = Annotated[None, Depends(verify_admin_access)]
+
+
+@app.get("/api/admin/status", response_model=AdminStatusResponse)
+def get_admin_status(request: Request) -> AdminStatusResponse:
+    return AdminStatusResponse(token_required=_token_required(request))
 
 
 @app.exception_handler(RequestValidationError)
@@ -383,19 +476,51 @@ def _distribution(
     }
 
 
-def _ratings_summary(
-    reviews: list[Ulasan],
-) -> tuple[float | None, dict[str, float | None]]:
+@dataclass(frozen=True)
+class RatingSummary:
+    rating_overall: float | None
+    kategori_rating: str | None
+    jumlah_responden: int
+    data_sedikit: bool
+    rata_rata_aspek: dict[str, float | None]
+
+
+def calculate_rating_summary(reviews: list[Ulasan]) -> RatingSummary:
     aspect_values: dict[str, list[int]] = {aspect: [] for aspect in ASPECTS}
+    overall_values: list[float] = []
+    weight_total = sum(ASPECT_WEIGHTS[aspect] for aspect in ASPECTS)
     for review in reviews:
         if review.rating is None:
             continue
+        overall_values.append(
+            sum(
+                getattr(review.rating, aspect) * ASPECT_WEIGHTS[aspect]
+                for aspect in ASPECTS
+            )
+            / weight_total
+        )
         for aspect in ASPECTS:
             aspect_values[aspect].append(getattr(review.rating, aspect))
 
-    all_values = [value for values in aspect_values.values() for value in values]
-    average_rating = (
-        round(sum(all_values) / len(all_values), 2) if all_values else None
+    rating_overall = (
+        round(sum(overall_values) / len(overall_values), 2)
+        if overall_values
+        else None
+    )
+    kategori_rating = (
+        next(
+            (
+                category
+                for threshold, category in sorted(
+                    RATING_CATEGORIES.items(),
+                    reverse=True,
+                )
+                if rating_overall >= threshold
+            ),
+            "Sangat kurang",
+        )
+        if rating_overall is not None
+        else None
     )
     averages = {
         aspect: (
@@ -403,7 +528,13 @@ def _ratings_summary(
         )
         for aspect, values in aspect_values.items()
     }
-    return average_rating, averages
+    return RatingSummary(
+        rating_overall=rating_overall,
+        kategori_rating=kategori_rating,
+        jumlah_responden=len(overall_values),
+        data_sedikit=len(overall_values) < 10,
+        rata_rata_aspek=averages,
+    )
 
 
 def _program_summary(
@@ -411,14 +542,17 @@ def _program_summary(
     reviews: list[Ulasan],
     model: ModelPilihan,
 ) -> ProgramRingkasanResponse:
-    average_rating, average_aspects = _ratings_summary(reviews)
+    rating_summary = calculate_rating_summary(reviews)
     return ProgramRingkasanResponse(
         id=program.id,
         nama=program.nama,
         total_ulasan=len(reviews),
         distribusi_sentimen=_distribution(reviews, model),
-        rata_rata_rating=average_rating,
-        rata_rata_aspek=average_aspects,
+        rating_overall=rating_summary.rating_overall,
+        kategori_rating=rating_summary.kategori_rating,
+        jumlah_responden=rating_summary.jumlah_responden,
+        data_sedikit=rating_summary.data_sedikit,
+        rata_rata_aspek=rating_summary.rata_rata_aspek,
     )
 
 
@@ -430,7 +564,9 @@ def _review_response(review: Ulasan) -> UlasanDetailResponse:
         komentar=review.komentar_raw,
         komentar_bersih=review.komentar_bersih,
         tanggal=review.tanggal,
-        aspek_terkait=review.aspek_terkait,
+        kata_kunci=(
+            json.loads(review.kata_kunci) if review.kata_kunci else []
+        ),
         prediksi_sentimen=review.prediksi_sentimen,
         pred_nb=review.pred_nb,
         pred_svm=review.pred_svm,
@@ -449,6 +585,51 @@ def _review_response(review: Ulasan) -> UlasanDetailResponse:
             else None
         ),
     )
+
+
+def _admin_masukan_response(review: Ulasan) -> AdminMasukanResponse:
+    return AdminMasukanResponse(
+        id=review.id,
+        program_id=review.program_id,
+        program_nama=review.program.nama,
+        tanggal=review.tanggal,
+        komentar=review.komentar_raw,
+        kata_kunci=(
+            json.loads(review.kata_kunci) if review.kata_kunci else []
+        ),
+        sentimen=review.pred_ensemble,
+        status_tindak_lanjut=review.status_tindak_lanjut,
+        catatan_admin=review.catatan_admin,
+        diperbarui_pada=review.diperbarui_pada,
+    )
+
+
+def _popular_keywords(reviews: list[Ulasan]) -> list[KataKunciPopulerResponse]:
+    totals: Counter[str] = Counter()
+    sentiments: dict[str, Counter[str]] = defaultdict(Counter)
+    for review in reviews:
+        keywords = json.loads(review.kata_kunci) if review.kata_kunci else []
+        for keyword in keywords:
+            totals[keyword] += 1
+            sentiments[keyword][review.pred_ensemble] += 1
+    sentiment_order = {label: index for index, label in enumerate(LABELS)}
+    return [
+        KataKunciPopulerResponse(
+            kata=keyword,
+            jumlah=count,
+            sentimen_dominan=min(
+                sentiments[keyword],
+                key=lambda label: (
+                    -sentiments[keyword][label],
+                    sentiment_order.get(label, len(sentiment_order)),
+                ),
+            ),
+        )
+        for keyword, count in sorted(
+            totals.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:20]
+    ]
 
 
 def _explanation_response(
@@ -500,8 +681,34 @@ def get_programs(db: DbSession) -> list[ProgramResponse]:
     ]
 
 
+@app.get(
+    "/api/public/ringkasan",
+    response_model=list[PublicProgramSummaryResponse],
+)
+def get_public_summary(db: DbSession) -> list[PublicProgramSummaryResponse]:
+    programs = (
+        db.query(Program)
+        .options(selectinload(Program.ulasan).selectinload(Ulasan.rating))
+        .order_by(Program.id)
+        .all()
+    )
+    summaries: list[PublicProgramSummaryResponse] = []
+    for program in programs:
+        rating_summary = calculate_rating_summary(list(program.ulasan))
+        summaries.append(
+            PublicProgramSummaryResponse(
+                nama=program.nama,
+                rating_overall=rating_summary.rating_overall,
+                kategori_rating=rating_summary.kategori_rating,
+                jumlah_responden=rating_summary.jumlah_responden,
+                data_sedikit=rating_summary.data_sedikit,
+            )
+        )
+    return summaries
+
+
 @app.get("/api/metrics", response_model=MetricsResponse)
-def get_metrics() -> MetricsResponse:
+def get_metrics(_: AdminAccess) -> MetricsResponse:
     if not METRICS_PATH.exists():
         raise HTTPException(
             status_code=404,
@@ -519,7 +726,7 @@ def get_metrics() -> MetricsResponse:
 
 
 @app.get("/api/top-words", response_model=TopWordsResponse)
-def get_top_words() -> TopWordsResponse:
+def get_top_words(_: AdminAccess) -> TopWordsResponse:
     if not TOP_WORDS_PATH.exists():
         raise HTTPException(
             status_code=404,
@@ -569,11 +776,15 @@ def create_ulasan(
     tanggal = datetime.now()
     ulasan = Ulasan(
         program_id=payload.program_id,
-        nama_peserta=payload.nama_peserta.strip(),
+        nama_peserta=payload.nama_peserta or "Peserta",
         komentar_raw=payload.komentar.strip(),
         komentar_bersih=komentar_bersih,
         prediksi_sentimen=pred_ensemble,
-        aspek_terkait=payload.aspek_terkait,
+        kata_kunci=(
+            json.dumps(payload.kata_kunci, ensure_ascii=False)
+            if payload.kata_kunci
+            else None
+        ),
         tanggal=tanggal,
         pred_nb=pred_nb,
         pred_svm=pred_svm,
@@ -596,22 +807,13 @@ def create_ulasan(
 
     return UlasanDibuatResponse(
         id=ulasan.id,
-        program_id=ulasan.program_id,
-        prediksi_sentimen=ulasan.prediksi_sentimen,
-        pred_nb=ulasan.pred_nb,
-        pred_svm=ulasan.pred_svm,
-        pred_ensemble=ulasan.pred_ensemble,
-        proba_nb=proba_nb,
-        proba_svm=proba_svm,
-        proba_ensemble=proba_ensemble,
-        komentar_bersih=ulasan.komentar_bersih,
-        tanggal=ulasan.tanggal,
         message="Ulasan berhasil disimpan.",
     )
 
 
 @app.get("/api/overview", response_model=OverviewResponse)
 def get_overview(
+    _: AdminAccess,
     db: DbSession,
     model: ModelPilihan = Query(default="ensemble"),
 ) -> OverviewResponse:
@@ -622,7 +824,7 @@ def get_overview(
         .all()
     )
     all_reviews = [review for program in programs for review in program.ulasan]
-    average_rating, average_aspects = _ratings_summary(all_reviews)
+    rating_summary = calculate_rating_summary(all_reviews)
     summaries = [
         _program_summary(program, list(program.ulasan), model)
         for program in programs
@@ -631,10 +833,112 @@ def get_overview(
         model=model,
         total_ulasan=len(all_reviews),
         distribusi_sentimen=_distribution(all_reviews, model),
-        rata_rata_rating=average_rating,
-        rata_rata_aspek=average_aspects,
+        rating_overall=rating_summary.rating_overall,
+        kategori_rating=rating_summary.kategori_rating,
+        jumlah_responden=rating_summary.jumlah_responden,
+        data_sedikit=rating_summary.data_sedikit,
+        rata_rata_aspek=rating_summary.rata_rata_aspek,
+        jumlah_perlu_ditinjau=sum(
+            review.status_tindak_lanjut == "baru"
+            and review.pred_ensemble == "negatif"
+            for review in all_reviews
+        ),
         program=summaries,
     )
+
+
+@app.get(
+    "/api/admin/masukan",
+    response_model=AdminMasukanListResponse,
+)
+def get_admin_masukan(
+    _: AdminAccess,
+    db: DbSession,
+    program_id: int | None = Query(default=None, ge=1),
+    sentimen: Literal["positif", "netral", "negatif"] | None = None,
+    status: StatusTindakLanjut | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> AdminMasukanListResponse:
+    base_query = db.query(Ulasan)
+    if program_id is not None:
+        base_query = base_query.filter(Ulasan.program_id == program_id)
+    if sentimen is not None:
+        base_query = base_query.filter(Ulasan.pred_ensemble == sentimen)
+
+    counts = {value: 0 for value in STATUS_TINDAK_LANJUT}
+    for status_value, count in (
+        base_query.with_entities(
+            Ulasan.status_tindak_lanjut,
+            func.count(Ulasan.id),
+        )
+        .group_by(Ulasan.status_tindak_lanjut)
+        .all()
+    ):
+        if status_value in counts:
+            counts[status_value] = count
+
+    jumlah_perlu_ditinjau = (
+        base_query.filter(
+            Ulasan.status_tindak_lanjut == "baru",
+            Ulasan.pred_ensemble == "negatif",
+        )
+        .count()
+    )
+    query = base_query
+    if status is not None:
+        query = query.filter(Ulasan.status_tindak_lanjut == status)
+    total = query.count()
+    priority_order = case(
+        (
+            (Ulasan.status_tindak_lanjut == "baru")
+            & (Ulasan.pred_ensemble == "negatif"),
+            0,
+        ),
+        else_=1,
+    )
+    reviews = (
+        query.options(selectinload(Ulasan.program))
+        .order_by(priority_order, Ulasan.tanggal.desc(), Ulasan.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return AdminMasukanListResponse(
+        ulasan=[_admin_masukan_response(review) for review in reviews],
+        jumlah_per_status=counts,
+        jumlah_perlu_ditinjau=jumlah_perlu_ditinjau,
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.patch(
+    "/api/admin/masukan/{ulasan_id}",
+    response_model=AdminMasukanResponse,
+)
+def update_admin_masukan(
+    ulasan_id: int,
+    payload: InputPembaruanMasukan,
+    _: AdminAccess,
+    db: DbSession,
+) -> AdminMasukanResponse:
+    review = db.get(Ulasan, ulasan_id)
+    if review is None:
+        raise HTTPException(status_code=404, detail="Masukan tidak ditemukan.")
+    if payload.status_tindak_lanjut is not None:
+        review.status_tindak_lanjut = payload.status_tindak_lanjut
+    if "catatan_admin" in payload.model_fields_set:
+        review.catatan_admin = payload.catatan_admin
+    review.diperbarui_pada = datetime.now()
+    try:
+        db.commit()
+        db.refresh(review)
+    except Exception:
+        db.rollback()
+        raise
+    return _admin_masukan_response(review)
 
 
 @app.get(
@@ -642,6 +946,7 @@ def get_overview(
     response_model=ProgramDetailResponse,
 )
 def get_program_detail(
+    _: AdminAccess,
     program_id: int,
     db: DbSession,
     model: ModelPilihan = Query(default="ensemble"),
@@ -659,38 +964,13 @@ def get_program_detail(
         .order_by(Ulasan.tanggal.desc(), Ulasan.id.desc())
         .all()
     )
-    average_rating, average_aspects = _ratings_summary(reviews)
-    aspect_totals: Counter[str] = Counter()
-    positive_totals: Counter[str] = Counter()
-    negative_totals: Counter[str] = Counter()
+    rating_summary = calculate_rating_summary(reviews)
     monthly_totals: dict[str, Counter[str]] = defaultdict(Counter)
     for review in reviews:
-        aspect = review.aspek_terkait
-        aspect_totals[aspect] += 1
         prediction = _prediction_for_review(review, model).casefold()
-        if prediction == "positif":
-            positive_totals[aspect] += 1
-        elif prediction == "negatif":
-            negative_totals[aspect] += 1
         month = review.tanggal.strftime("%Y-%m")
         monthly_totals[month][prediction] += 1
 
-    positive_percentages = {
-        aspect: (
-            round(positive_totals[aspect] * 100 / aspect_totals[aspect], 2)
-            if aspect_totals[aspect]
-            else None
-        )
-        for aspect in ASPECTS
-    }
-    negative_percentages = {
-        aspect: (
-            round(negative_totals[aspect] * 100 / aspect_totals[aspect], 2)
-            if aspect_totals[aspect]
-            else None
-        )
-        for aspect in ASPECTS
-    }
     sentiment_labels = _model_labels(model)
     monthly_trends = [
         TrenBulananResponse(
@@ -712,10 +992,12 @@ def get_program_detail(
         model=model,
         total_ulasan=len(reviews),
         distribusi_sentimen=_distribution(reviews, model),
-        rata_rata_rating=average_rating,
-        rata_rata_aspek=average_aspects,
-        persen_positif_per_aspek=positive_percentages,
-        persen_negatif_per_aspek=negative_percentages,
+        rating_overall=rating_summary.rating_overall,
+        kategori_rating=rating_summary.kategori_rating,
+        jumlah_responden=rating_summary.jumlah_responden,
+        data_sedikit=rating_summary.data_sedikit,
+        rata_rata_aspek=rating_summary.rata_rata_aspek,
+        kata_kunci_populer=_popular_keywords(reviews),
         tren_bulanan=monthly_trends,
         limit=limit,
         offset=offset,
@@ -728,6 +1010,7 @@ def get_program_detail(
     response_model=PenjelasanResponse,
 )
 def get_ulasan_explanation(
+    _: AdminAccess,
     ulasan_id: int,
     db: DbSession,
     model: ModelPilihan = Query(default="ensemble"),
@@ -739,7 +1022,10 @@ def get_ulasan_explanation(
 
 
 @app.post("/api/analisis", response_model=AnalisisResponse)
-def analyze_comment(payload: InputAnalisis) -> AnalisisResponse:
+def analyze_comment(
+    payload: InputAnalisis,
+    _: AdminAccess,
+) -> AnalisisResponse:
     steps = preprocess_steps(payload.komentar)
     if not steps["stemming"]:
         raise HTTPException(

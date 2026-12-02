@@ -1,9 +1,20 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, create_engine, func
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    create_engine,
+    func,
+    inspect,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import Engine, URL
+from sqlalchemy.schema import CreateColumn, CreateTable
 
 from backend.config import DATABASE_PATH, PROGRAMS_PATH
 
@@ -45,7 +56,7 @@ class Ulasan(Base):
     komentar_raw: Mapped[str] = mapped_column(Text, nullable=False)
     komentar_bersih: Mapped[str] = mapped_column(Text, nullable=False)
     prediksi_sentimen: Mapped[str] = mapped_column(String(50), nullable=False)
-    aspek_terkait: Mapped[str] = mapped_column(String(100), nullable=False)
+    kata_kunci: Mapped[str | None] = mapped_column(Text, nullable=True)
     tanggal: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.now,
@@ -58,6 +69,17 @@ class Ulasan(Base):
     proba_nb: Mapped[str] = mapped_column(Text, nullable=False)
     proba_svm: Mapped[str] = mapped_column(Text, nullable=False)
     proba_ensemble: Mapped[str] = mapped_column(Text, nullable=False)
+    status_tindak_lanjut: Mapped[str] = mapped_column(
+        String(24),
+        default="baru",
+        server_default="baru",
+        nullable=False,
+    )
+    catatan_admin: Mapped[str | None] = mapped_column(Text, nullable=True)
+    diperbarui_pada: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        nullable=True,
+    )
     label_manual: Mapped[str | None] = mapped_column(String(50), nullable=True)
     sumber: Mapped[str] = mapped_column(String(20), default="form", nullable=False)
     program: Mapped[Program] = relationship(back_populates="ulasan")
@@ -89,6 +111,7 @@ class RatingAspek(Base):
 def init_db() -> None:
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    _migrate_review_columns(engine)
     with SessionLocal() as db:
         if db.query(func.count(Program.id)).scalar() == 0:
             program_data = json.loads(PROGRAMS_PATH.read_text(encoding="utf-8"))
@@ -108,3 +131,80 @@ def init_db() -> None:
                 for program in program_data
             )
             db.commit()
+
+
+def _migrate_review_columns(database_engine: Engine) -> None:
+    if "ulasan" not in inspect(database_engine).get_table_names():
+        return
+
+    columns = {
+        column["name"]
+        for column in inspect(database_engine).get_columns("ulasan")
+    }
+    if "aspek_terkait" in columns:
+        raw_connection = database_engine.raw_connection()
+        try:
+            cursor = raw_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=OFF")
+            migration_metadata = MetaData()
+            Program.__table__.to_metadata(migration_metadata)
+            rebuilt_table = Ulasan.__table__.to_metadata(
+                migration_metadata,
+                name="ulasan_rebuilt",
+            )
+            create_statement = str(
+                CreateTable(rebuilt_table).compile(
+                    dialect=database_engine.dialect
+                )
+            )
+            cursor.execute(create_statement)
+            current_columns = {
+                column["name"]
+                for column in inspect(database_engine).get_columns("ulasan")
+            }
+            shared_columns = [
+                column.name
+                for column in Ulasan.__table__.columns
+                if column.name in current_columns
+            ]
+            column_names = ", ".join(
+                database_engine.dialect.identifier_preparer.quote(name)
+                for name in shared_columns
+            )
+            cursor.execute(
+                f"INSERT INTO ulasan_rebuilt ({column_names}) "
+                f"SELECT {column_names} FROM ulasan"
+            )
+            cursor.execute("DROP TABLE ulasan")
+            cursor.execute("ALTER TABLE ulasan_rebuilt RENAME TO ulasan")
+            raw_connection.commit()
+        except Exception:
+            raw_connection.rollback()
+            raise
+        finally:
+            try:
+                raw_connection.cursor().execute("PRAGMA foreign_keys=ON")
+            finally:
+                raw_connection.close()
+        for index in Ulasan.__table__.indexes:
+            index.create(bind=database_engine, checkfirst=True)
+    current_columns = {
+        column["name"]
+        for column in inspect(database_engine).get_columns("ulasan")
+    }
+    for column_name in (
+        "kata_kunci",
+        "status_tindak_lanjut",
+        "catatan_admin",
+        "diperbarui_pada",
+    ):
+        if column_name in current_columns:
+            continue
+        column = Ulasan.__table__.c[column_name]
+        definition = str(
+            CreateColumn(column).compile(dialect=database_engine.dialect)
+        )
+        with database_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f"ALTER TABLE ulasan ADD COLUMN {definition}"
+            )

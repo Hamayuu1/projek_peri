@@ -4,82 +4,267 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#fffaf8" />
-    <title>Area Admin | PERI</title>
+    <title>Admin | PERI</title>
+    <link rel="icon" href="/assets/logo-peri.png" type="image/png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Roboto:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
-    <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/metrics-ui.js" defer></script>
-    <script src="/admin.js" defer></script>
+    <script src="/admin-auth.js" defer></script>
+    <script src="/admin-dashboard.js" defer></script>
+    <script src="/admin-lab.js" defer></script>
+    <script src="/admin-followup.js" defer></script>
+    <script src="/admin-app.js" defer></script>
   </head>
   <body>
-    <div class="page-shell">
+    <div class="page-shell admin-shell">
       <header class="topbar">
-        <a class="brand" href="/" aria-label="Kembali ke dashboard PERI">
-          <span class="brand-mark" aria-hidden="true">p</span>
-          <span><strong>PERI</strong><small>Perempuan Kreatif Indonesia</small></span>
+        <a class="brand" href="/" aria-label="Kembali ke PERI">
+          <img class="brand-mark" src="/assets/logo-peri.png" alt="" width="40" height="40" />
+          <span><strong>PERI</strong><small>Ruang pengelola</small></span>
         </a>
-        <a class="admin-back-link" href="/">← Kembali ke dashboard</a>
+        <a class="admin-back-link" href="/">← Halaman peserta</a>
       </header>
+
       <main>
         <section class="intro admin-intro">
-          <div><p class="eyebrow">RUANG PENGELOLAAN DATA</p><h1>Area admin</h1>
-            <p class="intro-copy">Kelola data evaluasi dan perbarui model secara bertanggung jawab.</p></div>
-          <div class="intro-art" aria-hidden="true"><span class="art-sun"></span><span class="art-stem"></span><span class="art-leaf leaf-one"></span><span class="art-leaf leaf-two"></span><span class="art-leaf leaf-three"></span></div>
+          <div>
+            <p class="eyebrow">RUANG PENGELOLAAN DATA</p>
+            <h1>Area admin</h1>
+            <p class="intro-copy">Tinjau masukan, pantau program, dan kelola pembelajaran.</p>
+          </div>
+          <div class="intro-art" aria-hidden="true"></div>
         </section>
 
-        <section class="admin-access card" aria-labelledby="tokenTitle">
-          <div><p class="eyebrow">AKSES TERLINDUNGI</p><h2 id="tokenTitle">Token admin</h2>
-            <p class="section-copy">Token hanya digunakan untuk permintaan pada halaman ini dan tidak disimpan di browser.</p></div>
-          <label class="form-label admin-token-label" for="adminToken">X-Admin-Token
-            <input id="adminToken" type="password" autocomplete="off" spellcheck="false" placeholder="Masukkan token admin" />
-          </label>
+        <section id="loginGate" class="admin-access card" aria-labelledby="tokenTitle">
+          <div>
+            <p class="eyebrow">AKSES TERLINDUNGI</p>
+            <h2 id="tokenTitle">Masuk ke area admin</h2>
+            <p id="tokenDescription" class="section-copy">Masukkan token untuk melanjutkan.</p>
+          </div>
+          <form id="adminLoginForm" class="admin-login-form">
+            <label id="adminTokenLabel" class="form-label admin-token-label" for="adminToken">Token admin
+              <input id="adminToken" type="password" autocomplete="current-password" spellcheck="false" placeholder="Masukkan token admin" />
+            </label>
+            <button id="adminLoginButton" type="submit" class="button button-primary">Masuk</button>
+          </form>
+          <div id="loginError" class="error-state hidden" role="alert"></div>
         </section>
 
-        <div id="adminNotice" class="notice hidden" role="status" aria-live="polite"></div>
-        <div class="admin-grid">
-          <section class="card admin-card" aria-labelledby="importTitle">
-            <div class="admin-card-heading"><span class="admin-icon" aria-hidden="true">⇧</span><div><p class="eyebrow">TAMBAHKAN DATA</p><h2 id="importTitle">Impor CSV</h2></div></div>
-            <p class="admin-description">Unggah data berlabel dalam format CSV. Kolom akan diperiksa sebelum data dimasukkan.</p>
-            <form id="importForm">
-              <label id="dropZone" class="drop-zone" for="csvFile">
-                <input id="csvFile" type="file" accept=".csv,text/csv" class="sr-only" />
-                <span class="drop-icon" aria-hidden="true">↥</span>
-                <strong id="fileName">Pilih atau letakkan file CSV di sini</strong>
-                <small>Format .csv · batas ukuran mengikuti konfigurasi server</small>
+        <section id="adminWorkspace" class="hidden">
+          <div id="adminNotice" class="notice hidden" role="status" aria-live="polite"></div>
+          <nav id="adminNavigation" class="tabs admin-tabs" aria-label="Navigasi area admin">
+            <button class="tab active" type="button" data-admin-panel="overview">Ringkasan</button>
+            <button class="tab" type="button" data-admin-panel="detail">Detail Program</button>
+            <button class="tab" type="button" data-admin-panel="followup">Tindak Lanjut</button>
+            <button class="tab" type="button" data-admin-panel="lab">Laboratorium Model</button>
+            <button id="adminLogoutButton" class="tab logout-tab" type="button">Keluar</button>
+          </nav>
+
+          <section id="overviewAdminPanel" class="admin-panel active" aria-labelledby="overviewAdminTitle">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">GAMBARAN DAMPAK</p>
+                <h2 id="overviewAdminTitle">Ringkasan evaluasi</h2>
+              </div>
+              <label class="model-picker"><span>Model sentimen</span>
+                <select id="adminModelPicker" aria-label="Pilih model sentimen">
+                  <option value="ensemble">Ensemble</option>
+                  <option value="nb">Naive Bayes</option>
+                  <option value="svm">SVM</option>
+                </select>
               </label>
-              <button id="importButton" type="submit" class="button button-primary admin-action">Impor data</button>
-            </form>
-            <div id="importReport" class="admin-report hidden" aria-live="polite"></div>
+            </div>
+            <div id="adminOverviewLoading" class="kpi-grid" aria-label="Memuat ringkasan">
+              <div class="skeleton kpi-skeleton"></div><div class="skeleton kpi-skeleton"></div><div class="skeleton kpi-skeleton"></div>
+            </div>
+            <div id="adminOverviewError" class="error-state hidden" role="alert"></div>
+            <div id="adminKpis" class="kpi-grid hidden"></div>
+            <button id="reviewFollowupLink" type="button" class="followup-summary card">
+              <span><strong id="reviewFollowupCount">0</strong><span>masukan perlu ditinjau</span></span>
+              <span class="followup-summary-action">Buka tindak lanjut <span aria-hidden="true">→</span></span>
+            </button>
+            <div class="admin-section-heading">
+              <div><p class="eyebrow">CERITA DI BALIK ANGKA</p><h3>Program</h3></div>
+              <span id="adminProgramCount" class="muted-caption"></span>
+            </div>
+            <div id="adminProgramCards" class="program-grid"></div>
           </section>
 
-          <section class="card admin-card" aria-labelledby="retrainTitle">
-            <div class="admin-card-heading"><span class="admin-icon teal-icon" aria-hidden="true">↻</span><div><p class="eyebrow">PERBARUI PEMBELAJARAN</p><h2 id="retrainTitle">Latih ulang model</h2></div></div>
-            <p class="admin-description">Model akan dievaluasi ulang dengan data berlabel yang tersedia. Proses ini memperbarui artifact model dan metrik.</p>
-            <div class="admin-caution"><strong>Sebelum melanjutkan</strong><span>Pastikan data impor memiliki label yang cukup untuk setiap kelas.</span></div>
-            <button id="retrainButton" type="button" class="button button-primary admin-action">Latih ulang model <span aria-hidden="true">→</span></button>
+          <section id="detailAdminPanel" class="admin-panel" aria-labelledby="detailAdminTitle">
+            <div class="section-heading detail-title-row">
+              <div>
+                <p class="eyebrow">MENGENAL LEBIH DEKAT</p>
+                <h2 id="detailAdminTitle">Detail program</h2>
+                <p id="adminDetailDescription" class="section-copy">Pilih program untuk melihat evaluasi.</p>
+              </div>
+              <label class="model-picker"><span>Program</span>
+                <select id="adminDetailProgram" aria-label="Pilih program"></select>
+              </label>
+            </div>
+            <div id="adminDetailLoading" class="chart-grid hidden" aria-label="Memuat detail">
+              <div class="skeleton chart-skeleton"></div><div class="skeleton chart-skeleton"></div>
+            </div>
+            <div id="adminDetailError" class="error-state hidden" role="alert"></div>
+            <div id="adminDetailContent" class="hidden">
+              <div id="adminDetailScore" class="detail-score"></div>
+              <div class="chart-grid">
+                <article class="card chart-card radar-card">
+                  <div class="card-heading"><div><p class="eyebrow">KUALITAS LAYANAN</p><h3>Rating enam aspek</h3></div><span class="chart-caption">Skala 0–5</span></div>
+                  <div class="chart-wrap radar-wrap"><canvas id="adminRadarChart" role="img" aria-label="Grafik radar rating enam aspek"></canvas></div>
+                </article>
+                <article class="card chart-card">
+                  <div class="card-heading"><div><p class="eyebrow">SUARA PESERTA</p><h3>Distribusi sentimen</h3></div></div>
+                  <div class="chart-wrap donut-wrap"><canvas id="adminDonutChart" role="img" aria-label="Diagram donat distribusi sentimen"></canvas></div>
+                  <div id="adminDetailLegend" class="sentiment-legend"></div>
+                </article>
+                <article class="card chart-card trend-card">
+                  <div class="card-heading"><div><p class="eyebrow">PERJALANAN DARI WAKTU KE WAKTU</p><h3>Tren bulanan</h3></div></div>
+                  <div class="chart-wrap trend-wrap"><canvas id="adminTrendChart" role="img" aria-label="Tren sentimen bulanan"></canvas></div>
+                </article>
+                <article class="card insight-card">
+                  <div class="card-heading"><div><p class="eyebrow">TEMA YANG SERING DISEBUT</p><h3>Kata kunci populer</h3></div></div>
+                  <div id="adminPopularKeywords" class="popular-keywords"></div>
+                </article>
+              </div>
+              <section class="reviews-section">
+                <div class="reviews-heading"><div><p class="eyebrow">MASUKAN PESERTA</p><h3>Daftar komentar</h3></div><span id="adminReviewCount" class="review-count"></span></div>
+                <div class="filter-bar">
+                  <label class="search-field"><span class="sr-only">Cari nama, komentar, atau kata kunci</span><span aria-hidden="true">⌕</span>
+                    <input id="adminReviewSearch" type="search" placeholder="Cari nama, komentar, atau kata kunci..." />
+                  </label>
+                  <label class="filter-field"><span class="sr-only">Filter sentimen</span>
+                    <select id="adminSentimentFilter" aria-label="Filter sentimen">
+                      <option value="">Semua sentimen</option><option value="positif">Positif</option><option value="netral">Netral</option><option value="negatif">Negatif</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="adminReviewEmpty" class="empty-inline hidden">Tidak ada komentar yang cocok.</div>
+                <div id="adminReviewList" class="review-list"></div>
+                <div id="adminReviewError" class="error-state hidden" role="alert"></div>
+                <button id="adminLoadMore" type="button" class="button button-secondary hidden">Muat lebih banyak</button>
+              </section>
+            </div>
           </section>
 
-          <section class="card admin-card danger-admin-card" aria-labelledby="deleteDemoTitle">
-            <div class="admin-card-heading"><span class="admin-icon rose-icon" aria-hidden="true">⌫</span><div><p class="eyebrow">BERSIHKAN DATA CONTOH</p><h2 id="deleteDemoTitle">Hapus data demo</h2></div></div>
-            <p class="admin-description">Menghapus ulasan yang ditandai sebagai data demo. Data evaluasi peserta lainnya tidak akan dihapus.</p>
-            <div class="admin-caution danger-caution"><strong>Tindakan ini tidak dapat dibatalkan.</strong><span>Anda akan diminta mengonfirmasi sebelum permintaan dikirim.</span></div>
-            <button id="deleteDemoButton" type="button" class="button danger-button">Hapus Data Demo</button>
+          <section id="followupAdminPanel" class="admin-panel" aria-labelledby="followupTitle">
+            <div class="section-heading"><div><p class="eyebrow">RUANG PERBAIKAN</p><h2 id="followupTitle">Tindak Lanjut</h2>
+              <p class="section-copy">Catat pemeriksaan dan langkah yang diambil untuk setiap masukan.</p></div></div>
+            <div class="followup-filters">
+              <label class="filter-field">Program
+                <select id="followupProgramFilter" aria-label="Filter program tindak lanjut">
+                  <option value="">Semua program</option>
+                </select>
+              </label>
+              <label class="filter-field">Sentimen Ensemble
+                <select id="followupSentimentFilter" aria-label="Filter sentimen tindak lanjut">
+                  <option value="">Semua sentimen</option>
+                  <option value="positif">Positif</option>
+                  <option value="netral">Netral</option>
+                  <option value="negatif">Negatif</option>
+                </select>
+              </label>
+            </div>
+            <div id="followupError" class="error-state hidden" role="alert"></div>
+            <section class="followup-priority card" aria-labelledby="followupPriorityTitle">
+              <div class="followup-section-heading">
+                <div><p class="eyebrow">PRIORITAS</p><h3 id="followupPriorityTitle">Perlu ditinjau</h3></div>
+                <span id="followupPriorityCount" class="review-count">0 masukan</span>
+              </div>
+              <div id="followupPriorityList" class="followup-card-list"></div>
+              <p id="followupPriorityEmpty" class="empty-inline hidden">Tidak ada masukan negatif baru yang menunggu tinjauan.</p>
+              <button id="followupPriorityMore" type="button" class="button button-secondary hidden">Lihat semua masukan negatif baru</button>
+            </section>
+            <section class="followup-queue" aria-label="Daftar tindak lanjut">
+              <div class="followup-status-tabs" role="tablist" aria-label="Filter status tindak lanjut">
+                <button type="button" role="tab" aria-selected="true" class="followup-status-tab active" data-followup-status-tab="baru">Baru <span data-followup-count="baru">0</span></button>
+                <button type="button" role="tab" aria-selected="false" class="followup-status-tab" data-followup-status-tab="ditinjau">Ditinjau <span data-followup-count="ditinjau">0</span></button>
+                <button type="button" role="tab" aria-selected="false" class="followup-status-tab" data-followup-status-tab="ditindaklanjuti">Ditindaklanjuti <span data-followup-count="ditindaklanjuti">0</span></button>
+                <button type="button" role="tab" aria-selected="false" class="followup-status-tab" data-followup-status-tab="selesai">Selesai <span data-followup-count="selesai">0</span></button>
+              </div>
+              <div id="followupList" class="followup-card-list"></div>
+              <p id="followupListEmpty" class="empty-inline hidden">Belum ada masukan pada status ini.</p>
+              <button id="followupLoadMore" type="button" class="button button-secondary hidden">Muat lebih banyak</button>
+            </section>
           </section>
-        </div>
 
-        <section id="retrainResults" class="admin-metrics-section hidden" aria-labelledby="retrainResultsTitle">
-          <div class="section-heading"><div><p class="eyebrow">HASIL PEMBARUAN</p><h2 id="retrainResultsTitle">Evaluasi model terbaru</h2>
-            <p class="section-copy">Hasil evaluasi dan confusion matrix dari proses latih ulang.</p></div></div>
-          <div id="adminMetricsDashboard"></div>
+          <section id="labAdminPanel" class="admin-panel" aria-labelledby="labTitle">
+            <div class="section-heading"><div><p class="eyebrow">PEMANTAUAN DAN PEMBARUAN</p><h2 id="labTitle">Laboratorium Model</h2>
+              <p class="section-copy">Periksa evaluasi model, uji komentar, dan kelola data pembelajaran.</p></div></div>
+            <div class="method-heading"><div><p class="eyebrow">PENGUKURAN KINERJA</p><h3>Evaluasi model</h3></div>
+              <button id="labRefreshButton" type="button" class="button button-secondary refresh-button">Muat ulang</button></div>
+            <div id="labMetricsLoading" class="method-loading" aria-label="Memuat metrik evaluasi"><div class="skeleton chart-skeleton"></div></div>
+            <div id="labMetricsError" class="error-state hidden" role="alert"></div>
+            <div id="labMetricsDashboard" class="hidden"></div>
+            <section class="card top-words-section" aria-labelledby="topWordsTitle">
+              <div class="card-heading"><div><p class="eyebrow">POLA KATA DALAM DATA LATIH</p><h3 id="topWordsTitle">Kata teratas</h3></div></div>
+              <p class="method-explainer">Kata-kata ini menunjukkan pola yang digunakan dalam data pembelajaran; bukan penentu tunggal sebuah sentimen.</p>
+              <div id="labTopWordsError" class="error-state hidden" role="alert"></div>
+              <div id="labTopWordsGrid" class="top-words-grid"></div>
+            </section>
+
+            <section class="analysis-section" aria-labelledby="analysisTitle">
+              <div class="analysis-heading"><div><p class="eyebrow">UJI KOMENTAR</p><h3 id="analysisTitle">Coba analisis komentar</h3>
+                <p class="section-copy">Gunakan hasil ini sebagai bahan pertimbangan, bukan pengganti konteks manusia.</p></div></div>
+              <article class="card analysis-card">
+                <div class="example-heading"><strong>Mulai dari contoh</strong><span>atau tulis komentar sendiri</span></div>
+                <div class="example-buttons">
+                  <button type="button" class="example-button positive-example" data-example="positive">Contoh positif <span aria-hidden="true">↗</span></button>
+                  <button type="button" class="example-button neutral-example" data-example="neutral">Contoh campuran <span aria-hidden="true">↗</span></button>
+                  <button type="button" class="example-button negative-example" data-example="negative">Contoh negatif <span aria-hidden="true">↗</span></button>
+                </div>
+                <form id="adminAnalysisForm" class="analysis-form">
+                  <label class="form-label" for="adminAnalysisText">Komentar untuk dianalisis</label>
+                  <textarea id="adminAnalysisText" maxlength="10000" rows="4" required placeholder="Tulis komentar di sini..."></textarea>
+                  <div class="analysis-submit-row"><span class="form-hint">Hasil merupakan alat bantu untuk membaca masukan.</span>
+                    <button id="adminAnalysisButton" class="button button-primary" type="submit">Analisis komentar <span aria-hidden="true">→</span></button></div>
+                </form>
+                <div id="adminAnalysisLoading" class="analysis-loading hidden" aria-live="polite"><span class="loading-spinner" aria-hidden="true"></span>Menganalisis komentar…</div>
+                <div id="adminAnalysisError" class="error-state hidden" role="alert"></div>
+                <div id="adminAnalysisResults" class="analysis-results hidden" aria-live="polite"></div>
+              </article>
+            </section>
+
+            <div class="admin-grid lab-actions-grid">
+              <section class="card admin-card" aria-labelledby="importTitle">
+                <div class="admin-card-heading"><span class="admin-icon" aria-hidden="true">⇧</span><div><p class="eyebrow">TAMBAHKAN DATA</p><h3 id="importTitle">Impor CSV</h3></div></div>
+                <p class="admin-description">Unggah data berlabel. Kolom akan diperiksa sebelum data dimasukkan.</p>
+                <form id="importForm">
+                  <label id="dropZone" class="drop-zone" for="csvFile">
+                    <input id="csvFile" type="file" accept=".csv,text/csv" class="sr-only" />
+                    <span class="drop-icon" aria-hidden="true">↥</span><strong id="fileName">Pilih atau letakkan file CSV di sini</strong>
+                    <small>Format .csv · batas ukuran mengikuti konfigurasi server</small>
+                  </label>
+                  <button id="importButton" type="submit" class="button button-primary admin-action">Impor data</button>
+                </form>
+                <div id="importReport" class="admin-report hidden" aria-live="polite"></div>
+              </section>
+              <section class="card admin-card" aria-labelledby="retrainTitle">
+                <div class="admin-card-heading"><span class="admin-icon teal-icon" aria-hidden="true">↻</span><div><p class="eyebrow">PERBARUI PEMBELAJARAN</p><h3 id="retrainTitle">Latih ulang</h3></div></div>
+                <p class="admin-description">Perbarui model dan hasil evaluasinya menggunakan data berlabel yang tersedia.</p>
+                <div class="admin-caution"><strong>Sebelum melanjutkan</strong><span>Pastikan setiap kelas memiliki data yang cukup.</span></div>
+                <button id="retrainButton" type="button" class="button button-primary admin-action">Latih ulang model</button>
+              </section>
+              <section class="card admin-card danger-admin-card" aria-labelledby="deleteDemoTitle">
+                <div class="admin-card-heading"><span class="admin-icon rose-icon" aria-hidden="true">⌫</span><div><p class="eyebrow">DATA CONTOH</p><h3 id="deleteDemoTitle">Hapus data demo</h3></div></div>
+                <p class="admin-description">Menghapus ulasan demo tanpa menghapus masukan lainnya.</p>
+                <div class="admin-caution danger-caution"><strong>Tindakan ini tidak dapat dibatalkan.</strong><span>Anda akan diminta mengonfirmasi.</span></div>
+                <button id="deleteDemoButton" type="button" class="button danger-button">Hapus Data Demo</button>
+              </section>
+            </div>
+            <section id="retrainResults" class="admin-metrics-section hidden" aria-labelledby="retrainResultsTitle">
+              <div class="section-heading"><div><p class="eyebrow">HASIL PEMBARUAN</p><h2 id="retrainResultsTitle">Evaluasi model terbaru</h2></div></div>
+              <div id="retrainMetricsDashboard"></div>
+            </section>
+          </section>
         </section>
       </main>
-      <footer class="footer"><span class="brand-mark small" aria-hidden="true">p</span><span>PERI · Area pengelolaan terbatas.</span></footer>
+      <footer class="footer"><img class="brand-mark small" src="/assets/logo-peri.png" alt="" width="28" height="28" /><span>PERI · Area pengelolaan terbatas.</span></footer>
     </div>
   </body>
 </html>
