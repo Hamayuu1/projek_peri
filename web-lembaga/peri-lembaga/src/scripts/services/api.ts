@@ -47,14 +47,22 @@ export const authApi = {
   logout: () => request("/api/auth/logout", "POST"),
   kirimKode: (email: string) =>
     request<{ pesan?: string }>("/api/auth/kirim-kode", "POST", { email }),
+  lupaKirim: (email: string) =>
+    request<{ pesan?: string }>("/api/auth/lupa-kirim", "POST", { email }),
+  lupaReset: (b: { email: string; kode: string; password: string }) =>
+    request<{ pesan?: string }>("/api/auth/lupa-reset", "POST", b),
 };
 
 export const kirimBukuTamu = (b: BukuTamuInput) =>
   request("/api/buku-tamu", "POST", b);
 
 export const kirimPendaftaranProgram = (b: PendaftaranProgramInput) =>
-  request<{ data?: RingkasanPendaftaran; kolom?: string }>(
+  request<{ data?: RingkasanPendaftaran; kolom?: string; kode?: string }>(
     "/api/pendaftaran-program",
     "POST",
     b,
   );
+
+/** Pendaftaran program milik akun yang sedang masuk (null bila belum mendaftar). */
+export const programSaya = () =>
+  request<{ data?: RingkasanPendaftaran | null }>("/api/pendaftaran-program/saya");
