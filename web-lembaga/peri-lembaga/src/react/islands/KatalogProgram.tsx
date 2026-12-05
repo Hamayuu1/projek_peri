@@ -10,14 +10,17 @@ import { useReveal } from "../hooks/useReveal";
    atribut data-program-card / data-nama / data-kategori, karena wizard "Temukan Program"
    masih membaca katalog dari kartu di halaman. */
 
-function KartuProgram({ p, tersembunyi }: { p: ProgramKatalog; tersembunyi: boolean }) {
+/** Jumlah program yang tampil awal; sisanya muncul setelah "Lihat Program Lainnya". */
+const BATAS_AWAL = 8;
+
+function KartuProgram({ p, tersembunyi, lebih }: { p: ProgramKatalog; tersembunyi: boolean; lebih: boolean }) {
   return (
     <article
       className="card col-3"
       data-program-card=""
       data-nama={p.nama}
       data-kategori={p.kategori}
-      data-lebih={p.lebih ? "" : undefined}
+      data-lebih={lebih ? "" : undefined}
       data-reveal=""
       hidden={tersembunyi}
     >
@@ -114,14 +117,19 @@ export default function KatalogProgram() {
             <h2 id="pg-program">Mewujudkan Perempuan Mandiri dan Berdaya Saing</h2>
           </div>
           <div className="grid" id="program-grid" aria-busy={!siap}>
-            {siap && PROGRAM.map((p) => (
-              <KartuProgram key={p.nama} p={p} tersembunyi={!lolos(p) || (!semua && !menyaring && !!p.lebih)} />
+            {siap && PROGRAM.map((p, i) => (
+              <KartuProgram
+                key={p.nama}
+                p={p}
+                lebih={i >= BATAS_AWAL}
+                tersembunyi={!lolos(p) || (!semua && !menyaring && i >= BATAS_AWAL)}
+              />
             ))}
           </div>
           <p className="pg-empty" id="program-empty" hidden={adaCocok || !siap}>
             {PROGRAM.length === 0 ? "Belum ada program yang tersedia." : "Tidak ada program yang cocok dengan pencarian Anda."}
           </p>
-          <div className="section-action" hidden={semua || menyaring || !PROGRAM.some((p) => p.lebih)}>
+          <div className="section-action" hidden={semua || menyaring || PROGRAM.length <= BATAS_AWAL}>
             <Tombol className="btn-arrow" data-program-lebih="" onClick={() => setSemua(true)}>
               Lihat Program Lainnya
             </Tombol>
