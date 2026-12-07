@@ -26,6 +26,7 @@ import re
 import secrets
 import smtplib
 import sys
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -254,19 +255,29 @@ def hash_kode(email: str, kode: str) -> str:
     return hmac.new(SECRET, f"{email}:{kode}".encode(), hashlib.sha256).hexdigest()
 
 
-def kirim_kode_email(email: str, kode: str) -> str:
-    """Kirim kode lewat SMTP. Tanpa SMTP, cetak di terminal (mode pengembangan)."""
+def kirim_kode_email(email: str, kode: str, reset: bool = False) -> str:
+    """Kirim kode lewat SMTP. Tanpa SMTP, cetak di terminal (mode pengembangan).
+    reset=True: kode untuk atur ulang kata sandi (bukan pendaftaran akun)."""
     if not SMTP_HOST:
-        print(f"\n[MODE PENGEMBANGAN] Kode verifikasi untuk {email}: {kode}\n", flush=True)
+        jenis = "atur ulang kata sandi" if reset else "verifikasi"
+        print(f"\n[MODE PENGEMBANGAN] Kode {jenis} untuk {email}: {kode}\n", flush=True)
         return "terminal"
     pesan = EmailMessage()
-    pesan["Subject"] = "Kode verifikasi PERI"
     pesan["From"] = SMTP_FROM
     pesan["To"] = email
-    pesan.set_content(
-        f"Kode verifikasi pendaftaran akun PERI Anda: {kode}\n"
-        "Kode berlaku 10 menit. Abaikan email ini jika Anda tidak merasa mendaftar."
-    )
+    if reset:
+        pesan["Subject"] = "Kode atur ulang kata sandi PERI"
+        pesan.set_content(
+            f"Kode untuk mengatur ulang kata sandi akun PERI Anda: {kode}\n"
+            "Kode berlaku 10 menit. Abaikan email ini jika Anda tidak memintanya; "
+            "kata sandi Anda tidak berubah."
+        )
+    else:
+        pesan["Subject"] = "Kode verifikasi PERI"
+        pesan.set_content(
+            f"Kode verifikasi pendaftaran akun PERI Anda: {kode}\n"
+            "Kode berlaku 10 menit. Abaikan email ini jika Anda tidak merasa mendaftar."
+        )
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
         smtp.starttls()
         if SMTP_USER:
@@ -451,6 +462,100 @@ def register():
     return jsonify({"user": user}), 201
 
 
+# Kode atur ulang disimpan di tabel kode_verifikasi dengan kunci berawalan "reset:"
+# agar tidak bertabrakan dengan kode pendaftaran akun milik email yang sama.
+def _kunci_reset(email: str) -> str:
+    return "reset:" + email
+
+
+@app.post("/api/auth/lupa-kirim")
+def lupa_kirim():
+    """Kirim kode atur ulang kata sandi. Respons selalu sama, terdaftar atau tidak,
+    agar tidak membocorkan email mana yang punya akun."""
+    email = bersihkan_email(data_json().get("email"))
+    if not email or len(email) > 180:
+        return galat("Masukkan email yang valid.")
+
+    ip = request.remote_addr or "?"
+    if _sisa_tunggu(("lupa-ip", ip), KIRIM_MAKS_PER_IP, KIRIM_JENDELA):
+        return galat("Terlalu banyak permintaan kode. Coba lagi beberapa menit lagi.", 429)
+    tunggu = _sisa_tunggu(("lupa-email", email), 1, KODE_JEDA)
+    if tunggu:
+        return galat(f"Tunggu {tunggu} detik sebelum meminta kode lagi.", 429)
+    _catat(("lupa-ip", ip))
+    _catat(("lupa-email", email))
+
+    umum = jsonify({"pesan": "Jika email terdaftar, kode atur ulang kata sandi telah dikirim."})
+    with db().cursor() as cur:
+        cur.execute("SELECT role FROM users WHERE email=%s", (email,))
+        baris = cur.fetchone()
+        # Akun admin tidak bisa diatur ulang lewat pintu publik.
+        if not baris or baris["role"] == "admin":
+            return umum
+        kode = f"{secrets.randbelow(10 ** 6):06d}"
+        now = sekarang()
+        kunci = _kunci_reset(email)
+        cur.execute(
+            "REPLACE INTO kode_verifikasi (email, kode_hash, kadaluarsa, percobaan, dikirim_pada) "
+            "VALUES (%s,%s,%s,0,%s)",
+            (kunci, hash_kode(kunci, kode), now + KODE_BERLAKU, now),
+        )
+
+    try:
+        cara = kirim_kode_email(email, kode, reset=True)
+    except Exception as e:  # SMTP gagal
+        print(f"[GALAT EMAIL] {e!r}", file=sys.stderr, flush=True)
+        with db().cursor() as cur:
+            cur.execute("DELETE FROM kode_verifikasi WHERE email=%s", (_kunci_reset(email),))
+        return galat("Gagal mengirim email. Coba lagi nanti.", 502)
+    if cara == "terminal":
+        return jsonify({"pesan": "Mode pengembangan: kode atur ulang ditampilkan di terminal server."})
+    return umum
+
+
+@app.post("/api/auth/lupa-reset")
+def lupa_reset():
+    data = data_json()
+    email = bersihkan_email(data.get("email"))
+    kode = str(data.get("kode") or "").strip()
+    sandi = data.get("password")
+
+    if not email or len(email) > 180:
+        return galat("Masukkan email yang valid.")
+    if not kode:
+        return galat("Masukkan kode verifikasi.")
+    if not isinstance(sandi, str) or not SANDI_MIN <= len(sandi) <= SANDI_MAKS:
+        return galat(f"Kata sandi {SANDI_MIN}–{SANDI_MAKS} karakter.")
+
+    ip = request.remote_addr or "?"
+    if _sisa_tunggu(("lupa-reset-ip", ip), 20, KIRIM_JENDELA):
+        return galat("Terlalu banyak percobaan. Coba lagi beberapa menit lagi.", 429)
+    _catat(("lupa-reset-ip", ip))
+
+    kunci = _kunci_reset(email)
+    with db().cursor() as cur:
+        cur.execute("SELECT * FROM kode_verifikasi WHERE email=%s", (kunci,))
+        baris = cur.fetchone()
+        if not baris or baris["kadaluarsa"] < sekarang():
+            return galat("Kode tidak ada atau sudah kedaluwarsa. Kirim ulang kode.")
+        if baris["percobaan"] >= KODE_MAKS_SALAH:
+            cur.execute("DELETE FROM kode_verifikasi WHERE email=%s", (kunci,))
+            return galat("Terlalu banyak kode salah. Kirim ulang kode baru.", 429)
+        if not hmac.compare_digest(baris["kode_hash"], hash_kode(kunci, kode)):
+            cur.execute("UPDATE kode_verifikasi SET percobaan=percobaan+1 WHERE email=%s", (kunci,))
+            return galat("Kode salah.")
+
+        cur.execute(
+            "UPDATE users SET password_hash=%s WHERE email=%s AND role<>'admin'",
+            (generate_password_hash(sandi), email),
+        )
+        cur.execute("DELETE FROM kode_verifikasi WHERE email=%s", (kunci,))
+
+    # Buka kunci login untuk email ini (mis. setelah terkunci karena salah sandi).
+    _catatan.pop(("login-publik", ip, email), None)
+    return jsonify({"ok": True, "pesan": "Kata sandi berhasil diubah. Silakan masuk."})
+
+
 def _proses_login(khusus_admin: bool):
     """Login bersama. Pintu publik menolak akun admin, pintu admin menolak selain admin.
     Pesan galat dibuat sama agar tidak membocorkan jenis akun."""
@@ -567,10 +672,15 @@ def kirim_umpan_balik():
     return jsonify({"ok": True}), 201
 
 
+# Menserialkan pengecekan + INSERT pendaftaran agar dua permintaan bersamaan
+# tidak lolos aturan "satu peserta, satu program" (koneksi memakai autocommit).
+_kunci_daftar = threading.Lock()
+
+
 @app.post("/api/pendaftaran-program")
 def daftar_program():
     """Pendaftaran program dari pop-up 'Daftar Program' (harus sudah masuk).
-    Satu akun hanya boleh mendaftar satu kali pada program yang sama (409 bila ganda)."""
+    Satu akun hanya boleh terdaftar pada satu program (409 bila ganda atau sudah di program lain)."""
     user = user_saat_ini()
     if not user:
         return galat("Silakan masuk terlebih dahulu untuk mendaftar program.", 401)
@@ -600,7 +710,7 @@ def daftar_program():
         return galat("Terlalu banyak percobaan pendaftaran. Coba lagi beberapa menit lagi.", 429)
     _catat(kunci)
 
-    with db().cursor() as cur:
+    with _kunci_daftar, db().cursor() as cur:
         cur.execute(
             "SELECT nama, email, wa, program FROM pendaftaran_program WHERE user_id=%s AND program=%s",
             (user["id"], program),
@@ -609,6 +719,28 @@ def daftar_program():
         if ada:
             return jsonify({"error": "Anda sudah terdaftar pada program ini.",
                             "kode": "sudah_terdaftar", "data": ada}), 409
+        # Satu peserta satu program: tolak bila sudah punya pendaftaran pada program lain
+        # (menunggu maupun diterima). Tidak memakai program_id karena program katalog
+        # yang belum ditambahkan admin LMS memiliki program_id NULL.
+        cur.execute(
+            "SELECT program FROM pendaftaran_program WHERE user_id=%s ORDER BY id LIMIT 1",
+            (user["id"],),
+        )
+        lain = cur.fetchone()
+        if lain:
+            return jsonify({
+                "error": f'Anda sudah terdaftar pada program "{lain["program"]}". '
+                         "Satu peserta hanya dapat mengikuti satu program.",
+                "kode": "program_lain"}), 409
+        # Email yang sudah dipakai mendaftar oleh akun lain juga ditolak (nama boleh beda).
+        cur.execute(
+            "SELECT id FROM pendaftaran_program WHERE email=%s AND user_id<>%s LIMIT 1",
+            (email, user["id"]),
+        )
+        if cur.fetchone():
+            return jsonify({
+                "error": "Email ini sudah digunakan untuk mendaftar program. Gunakan email lain.",
+                "kode": "email_terpakai", "kolom": "email"}), 409
         cur.execute("SELECT id FROM program WHERE nama=%s", (program,))
         pr = cur.fetchone()
         try:
@@ -618,11 +750,28 @@ def daftar_program():
                 (user["id"], program, pr["id"] if pr else None, nama, email, wa),
             )
         except pymysql.err.IntegrityError:
-            # Dua permintaan bersamaan: kunci UNIQUE di database yang menjadi penentu.
+            # Kunci UNIQUE di database tetap menjadi penentu terakhir.
             return jsonify({"error": "Anda sudah terdaftar pada program ini.",
                             "kode": "sudah_terdaftar",
                             "data": {"nama": nama, "email": email, "wa": wa, "program": program}}), 409
     return jsonify({"ok": True, "data": {"nama": nama, "email": email, "wa": wa, "program": program}}), 201
+
+
+@app.get("/api/pendaftaran-program/saya")
+def pendaftaran_program_saya():
+    """Pendaftaran milik akun yang sedang masuk (null bila belum ada). Dipakai pop-up
+    'Daftar Program' untuk langsung menolak peserta yang sudah terdaftar tanpa mengisi form."""
+    user = user_saat_ini()
+    if not user:
+        return galat("Silakan masuk terlebih dahulu.", 401)
+    with db().cursor() as cur:
+        cur.execute(
+            "SELECT nama, email, wa, program FROM pendaftaran_program "
+            "WHERE user_id=%s ORDER BY id LIMIT 1",
+            (user["id"],),
+        )
+        ada = cur.fetchone()
+    return jsonify({"ok": True, "data": ada})
 
 
 @app.get("/api/pendaftaran-program")

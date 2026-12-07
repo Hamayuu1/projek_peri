@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { authApi, kirimPendaftaranProgram } from "../../scripts/services/api";
+import { authApi, kirimPendaftaranProgram, programSaya } from "../../scripts/services/api";
 import type { ProgramInfo, RingkasanPendaftaran, User } from "../../scripts/types";
 import { cariProgram, keDaftarProgram, usePrograms } from "../data/program";
 
@@ -175,7 +175,9 @@ function Popup({ info, user, tampilan, ringkasan, onTutup, onLain, onTampilan, o
     const r = await kirimPendaftaranProgram(body);
 
     if (r.status === 201) return onTampilan("berhasil", r.data.data ?? body);
-    if (r.status === 409) return onTampilan("duplikat", r.data.data ?? body);
+    if (r.status === 409 && r.data.kode === "sudah_terdaftar") {
+      return onTampilan("duplikat", r.data.data ?? body);
+    }
     setMengirim(false);
     if (r.status === 401) return onButuhLogin(cariProgram(body.program));
 
@@ -187,7 +189,7 @@ function Popup({ info, user, tampilan, ringkasan, onTutup, onLain, onTampilan, o
       setuju: "dp-setuju",
     };
     const idKolom = r.data.kolom ? peta[r.data.kolom] : undefined;
-    if (r.status === 400 && idKolom) {
+    if ((r.status === 400 || r.status === 409) && idKolom) {
       setGalat({ [idKolom]: r.error });
       document.getElementById(idKolom)?.focus();
     } else {
@@ -254,10 +256,17 @@ function Popup({ info, user, tampilan, ringkasan, onTutup, onLain, onTampilan, o
         <div className="dp-body">
           <div className="dp-alert warn" role="alert">
             <Ikon nama="alert" />
-            <div>
-              <strong>Anda sudah terdaftar pada program ini</strong>
-              Pendaftaran ganda pada program yang sama tidak dapat dilakukan. Pilih program lain atau hubungi PERI bila ada kendala.
-            </div>
+            {ringkasan.program === info.nama ? (
+              <div>
+                <strong>Anda sudah terdaftar pada program ini</strong>
+                Pendaftaran ganda pada program yang sama tidak dapat dilakukan. Pilih program lain atau hubungi PERI bila ada kendala.
+              </div>
+            ) : (
+              <div>
+                <strong>Anda sudah terdaftar pada program lain</strong>
+                Anda terdaftar pada program “{ringkasan.program}”. Satu peserta hanya dapat mengikuti satu program. Hubungi PERI bila ada kendala.
+              </div>
+            )}
           </div>
           <div className="dp-program">
             {p.gambar && <img src={p.gambar} alt="" />}
@@ -337,11 +346,15 @@ export default function DaftarProgram() {
   const fokusTerakhir = useRef<HTMLElement | null>(null);
   const menunggu = useRef<{ info: ProgramInfo; waktu: number } | null>(null);
 
+  // Bila akun sudah punya pendaftaran, langsung tampilkan penolakan tanpa membuka formulir.
   const buka = useCallback((info: ProgramInfo, user: User | null): void => {
     fokusTerakhir.current = document.activeElement as HTMLElement | null;
-    setTampilan("form");
-    setRingkasan(null);
-    setTerbuka({ info, user });
+    void programSaya().then((r) => {
+      const sudah = r.ok ? (r.data.data ?? null) : null;
+      setTampilan(sudah ? "duplikat" : "form");
+      setRingkasan(sudah);
+      setTerbuka({ info, user });
+    });
   }, []);
 
   const tutup = useCallback((): void => {
