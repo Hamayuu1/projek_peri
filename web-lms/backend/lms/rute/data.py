@@ -157,7 +157,7 @@ def muat(sesi):
         return galat("Gagal membaca data. Coba lagi atau hubungi pengurus.", 500)
     if sesi["peran"] != "admin":
         out = _batasi_peserta(out, sesi["uid"])
-    out["me"] = {"peran": sesi["peran"], "csrf": token_csrf()}
+    out["me"] = {"peran": sesi["peran"], "id": sesi["uid"], "csrf": token_csrf()}
     return jawab(out)
 
 
