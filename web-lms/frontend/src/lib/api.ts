@@ -103,3 +103,21 @@ export async function keluar(): Promise<void> {
 export const urlMateri = (sesiId: string): string => `/api/unduh?jenis=materi&id=${encodeURIComponent(sesiId)}&inline=1`;
 export const urlTugas = (prog: string, tugas: string, pid: string, n: number): string =>
   `/api/unduh?jenis=tugas&prog=${encodeURIComponent(prog)}&id=${encodeURIComponent(tugas)}&pid=${encodeURIComponent(pid)}&n=${n}&inline=1`;
+
+/* ---------- khusus admin ---------- */
+
+/** Simpan seluruh data kelola (jadwal, program, tugas, kehadiran, dll.) ke server. */
+export async function simpan(data: Data): Promise<Hasil> {
+  return minta("/simpan", "POST", data);
+}
+
+export interface ProgramLembaga {
+  id: number;
+  nama: string;
+}
+
+/** Daftar program di situs lembaga, untuk dihubungkan ke kelas. null bila server lembaga tidak terjangkau. */
+export async function programLembaga(): Promise<ProgramLembaga[] | null> {
+  const r = await minta<{ program: ProgramLembaga[] }>("/program-lembaga");
+  return r.ok && Array.isArray(r.data.program) ? r.data.program : null;
+}

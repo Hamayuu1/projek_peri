@@ -1,15 +1,15 @@
 # Skenario uji integrasi web lembaga dan LMS
 
-Jalankan di Laragon (Apache, MySQL, dan Flask hidup) setelah mengikuti `database/README.md`. Centang yang berhasil; catat yang gagal beserta pesan galatnya.
+Jalankan dengan MySQL, Flask LMS (`python app.py`, port 5002), Flask lembaga (port 5001), dan Vite (`npm run dev`) hidup, setelah mengikuti `readme.md`. Centang yang berhasil; catat yang gagal beserta pesan galatnya.
 Siapkan dua akun pendaftar di situs lembaga (A dan B). Di panel admin LMS buat satu kelas dengan memilih **Nama program** dari daftar program situs lembaga (Flask harus berjalan).
 
 ## 1. Pemasangan
 | # | Langkah | Hasil yang diharapkan | OK |
 |---|---|---|---|
-| 1.1 | Buka `http://localhost/web-lms/api/muat.php` tanpa login | 401, `"login": true` | [ ] |
-| 1.2 | Buka `http://localhost/web-lms/.env` | Ditolak (403/404), isi tidak tampil | [ ] |
-| 1.3 | Buka `http://localhost/web-lms/database/lms_schema.sql` | Ditolak (403) | [ ] |
-| 1.4 | Hapus sementara `.env`, buka `api/muat.php` | Pesan "Berkas .env belum dibuat" | [ ] |
+| 1.1 | Buka `http://localhost:5002/api/muat` tanpa login | 401, `"login": true` | [ ] |
+| 1.2 | Buka `http://localhost:5002/.env` dan `/backend/.env` | Bukan berkas rahasia: yang tampil hanya halaman peserta atau 404, isi `.env` tidak tampil | [ ] |
+| 1.3 | Buka `http://localhost:5002/database/schema.sql` | Bukan berkas SQL: yang tampil hanya halaman peserta atau 404 | [ ] |
+| 1.4 | Matikan MySQL sebentar, buka `http://localhost:5002/api/muat` setelah login | Pesan galat umum, tanpa rincian teknis | [ ] |
 
 ## 2. Admin LMS
 | # | Langkah | Hasil | OK |
@@ -27,7 +27,7 @@ Siapkan dua akun pendaftar di situs lembaga (A dan B). Di panel admin LMS buat s
 | 3.2 | Admin lembaga menerima A; A login di LMS dengan akun situs lembaga | Masuk dan otomatis berada di kelas program tersebut | [ ] |
 | 3.3 | Admin lembaga membatalkan penerimaan A; A membuka ulang LMS | Kelas A menjadi nonaktif | [ ] |
 | 3.4 | Matikan Flask, buka LMS sebagai admin dan peserta yang sudah login | Keanggotaan kelas tidak berubah (tidak ada yang dinonaktifkan) | [ ] |
-| 3.5 | A dan B sama-sama diterima di program yang sama; A login | A hanya melihat dirinya sendiri di data (cek tab Network, respons `muat.php`: tidak ada email atau nama B) | [ ] |
+| 3.5 | A dan B sama-sama diterima di program yang sama; A login | A hanya melihat dirinya sendiri di data (cek tab Network, respons `muat`: tidak ada email atau nama B) | [ ] |
 
 ## 4. Tugas dan berkas
 | # | Langkah | Hasil | OK |
@@ -36,9 +36,9 @@ Siapkan dua akun pendaftar di situs lembaga (A dan B). Di panel admin LMS buat s
 | 4.2 | A mengumpulkan tugas (isian dan berkas) | Berhasil, muncul di admin | [ ] |
 | 4.3 | A membatalkan pengumpulan | Hilang di admin; berkas fisik di `uploads/` ikut terhapus | [ ] |
 | 4.4 | Login sebagai B, buka tautan unduh berkas A (ubah `pid` di URL) | Ditolak atau berkas milik B sendiri yang diberikan | [ ] |
-| 4.5 | A mencoba membuka halaman admin | Tidak bisa melihat data admin; `simpan.php` mengembalikan 403 | [ ] |
+| 4.5 | A mencoba membuka halaman admin | Tidak bisa melihat data admin; `/api/simpan` mengembalikan 403 | [ ] |
 | 4.6 | A mengumpulkan tugas saat admin masih membuka halaman lama; admin lalu mengubah apa saja dan menyimpan | Pengumpulan A tetap ada setelah admin refresh | [ ] |
-| 4.7 | Peserta B (bukan anggota kelas A) membuka tautan `unduh.php?jenis=materi&id=` milik kelas A | Ditolak (404) | [ ] |
+| 4.7 | Peserta B (bukan anggota kelas A) membuka tautan `/api/unduh?jenis=materi&id=` milik kelas A | Ditolak (404) | [ ] |
 
 ## 5. Sesi
 | # | Langkah | Hasil | OK |
