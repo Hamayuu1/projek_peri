@@ -1,0 +1,15 @@
+
+# Brud Code workspace history
+.brud/
+
+# rahasia dan data lokal
+backend/.env
+backend/instance/
+uploads/
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Node
+frontend/node_modules/
+frontend/dist/
